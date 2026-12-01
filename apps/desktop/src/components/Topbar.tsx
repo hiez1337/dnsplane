@@ -75,7 +75,7 @@ export const Topbar: React.FC<TopbarProps> = ({
     >
       {/* Left: Command palette trigger & compact mode telemetry */}
       <div className="dp-titlebar-nodrag flex items-center gap-2.5 min-w-0">
-        <button type="button" className="dp-btn dp-btn-ghost" aria-expanded={!compact}
+        <button type="button" className="dp-btn dp-btn-ghost w-7.5 h-7.5 p-0" aria-expanded={!compact}
           onClick={onToggleSidebar} title={t.nav.toggle} aria-label={t.nav.toggle}>
           <PanelLeft size={16} />
         </button>

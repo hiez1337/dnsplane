@@ -60,7 +60,7 @@
 | **Background process** | None required after applying | Optional local Windows Service |
 | **Routing scope** | System-wide per-adapter DNS + `DohFlags = 9` / `1` | Per-domain rules + local LAN bypass |
 | **Hardening** | Native Windows DoH template registration | Upstream DoH with `1.5s` failover, `AAAA` & `HTTPS`/`SVCB` filters |
-| **VPN & IPv6** | Leaves VPN adapters untouched by default; leak audit | Needs local UDP/TCP access to `::1` on IPv6-enabled adapters |
+| **VPN & IPv6** | Auto-targets active VPN adapter (or physical if off); Panic Reset preserves VPN; IPv6 leak audit | Needs local UDP/TCP access to `::1` on IPv6-enabled adapters |
 
 > Press **Ctrl+K** anywhere in the app to jump between views, switch resolvers, run probes, or reset to DHCP.
 
