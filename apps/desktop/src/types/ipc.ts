@@ -290,11 +290,16 @@ export type BrowserDnsMode =
   | "policy-enforced"
   | "not-installed";
 
+export type BrowserPolicyMode = "apply-doh" | "follow-system-dns" | "reset-policy";
+
 export interface BrowserDnsFinding {
+  browserId?: string;
   browser: string;
   mode: BrowserDnsMode;
   bypassesSystemDns: boolean;
   dohTemplate: string | null;
+  policyScope?: string | null;
+  canManagePolicy?: boolean;
   detailEn: string;
   detailRu: string;
 }

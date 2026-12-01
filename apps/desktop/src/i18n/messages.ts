@@ -169,6 +169,14 @@ export interface Messages {
     viaNode: string;
     dohNoAnswer: string;
     testedIpHint: string;
+    browserTargetResolver: string;
+    browserApplyDoh: string;
+    browserFollowOs: string;
+    browserResetPolicy: string;
+    browserPolicyHint: string;
+    browserPolicyUnsupported: string;
+    browserPolicyUpdatedToast: string;
+    browserPolicyScopePrefix: string;
   };
   nrptBackups: {
     title: string;
@@ -397,6 +405,14 @@ export const MESSAGES: Record<Language, Messages> = {
       viaNode: "узел",
       dohNoAnswer: "DoH не ответил",
       testedIpHint: "Проверен TLS на этом IP",
+      browserTargetResolver: "DoH для браузера",
+      browserApplyDoh: "Задать DoH",
+      browserFollowOs: "Как в Windows",
+      browserResetPolicy: "Сбросить",
+      browserPolicyHint: "После изменения перезапустите браузер. Надпись «Управляется организацией» — стандартная для политик Windows и исчезнет после нажатия «Сбросить».",
+      browserPolicyUnsupported: "Политики Windows не поддерживаются — настройте Secure DNS внутри браузера.",
+      browserPolicyUpdatedToast: "Политика DNS браузера обновлена. Перезапустите браузер для применения.",
+      browserPolicyScopePrefix: "Политика",
     },
     nrptBackups: {
       title: "NRPT Политики и Резервные копии",
@@ -635,6 +651,14 @@ export const MESSAGES: Record<Language, Messages> = {
       viaNode: "via",
       dohNoAnswer: "DoH unreachable",
       testedIpHint: "TLS verified on this IP",
+      browserTargetResolver: "Browser DoH target",
+      browserApplyDoh: "Set DoH",
+      browserFollowOs: "Follow OS DNS",
+      browserResetPolicy: "Reset",
+      browserPolicyHint: "Restart the browser after changes. The 'Managed by organization' label is standard for Windows policies and disappears after Reset.",
+      browserPolicyUnsupported: "Windows DNS policies unsupported — configure Secure DNS inside browser settings.",
+      browserPolicyUpdatedToast: "Browser DNS policy updated. Restart the browser to apply.",
+      browserPolicyScopePrefix: "Policy",
     },
     nrptBackups: {
       title: "NRPT Policies & Backups",

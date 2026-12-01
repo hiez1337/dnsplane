@@ -109,6 +109,7 @@ fn main() {
             commands::run_availability_check,
             commands::run_e2e_probe,
             commands::run_browser_audit,
+            commands::set_browser_dns_policy,
             commands::run_captive_portal_check,
             commands::apply_resolver,
             commands::panic_reset,

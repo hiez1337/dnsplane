@@ -9,6 +9,7 @@ import {
   Info,
   Lock,
   Minus,
+  RotateCcw,
   Server,
   ShieldCheck,
   Wifi,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 import type {
   BrowserDnsFinding,
+  BrowserPolicyMode,
   CaptivePortalStatus,
   DeepDomainResult,
   DeepProbeReport,
@@ -139,6 +141,12 @@ interface DiagnosticsViewProps {
   browsers: BrowserDnsFinding[];
   auditingBrowsers: boolean;
   onRunBrowserAudit: () => void;
+  browserPolicyBusyId: string | null;
+  onSetBrowserPolicy: (
+    browserId: string,
+    mode: BrowserPolicyMode,
+    resolverId?: string
+  ) => void;
   captive: CaptivePortalStatus | null;
   checkingCaptive: boolean;
   onRunCaptiveCheck: () => void;
@@ -156,6 +164,8 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({
   browsers,
   auditingBrowsers,
   onRunBrowserAudit,
+  browserPolicyBusyId,
+  onSetBrowserPolicy,
   captive,
   checkingCaptive,
   onRunCaptiveCheck,
@@ -163,6 +173,22 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({
   const e2eTitleId = useId();
   const [customDomains, setCustomDomains] = useState("");
   const [expandedRowIps, setExpandedRowIps] = useState<Record<string, boolean>>({});
+  const [browserResolverId, setBrowserResolverId] = useState(selectedResolverId);
+
+  useEffect(() => {
+    setBrowserResolverId((prev) =>
+      resolvers.some((r) => r.id === prev) ? prev : selectedResolverId
+    );
+  }, [resolvers, selectedResolverId]);
+
+  const browserTargetResolver = useMemo(
+    () =>
+      resolvers.find((r) => r.id === browserResolverId) ??
+      resolvers.find((r) => r.id === selectedResolverId) ??
+      resolvers[0] ??
+      null,
+    [resolvers, browserResolverId, selectedResolverId]
+  );
 
   useEffect(() => {
     setExpandedRowIps({});
@@ -177,7 +203,18 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({
     const seen = new Set<string>();
     const out: string[] = [];
     for (const raw of customDomains.split(/[,\s]+/)) {
-      const cleaned = raw.trim();
+      let cleaned = raw.trim();
+      if (!cleaned) continue;
+      if (cleaned.includes("://")) {
+        try {
+          cleaned = new URL(cleaned).hostname;
+        } catch {
+          // fall through to path stripping
+        }
+      } else {
+        cleaned = cleaned.split(/[/?#]/)[0].split(":")[0];
+      }
+      cleaned = cleaned.replace(/\.+$/, "").trim();
       if (!cleaned) continue;
       const key = cleaned.toLowerCase();
       if (!seen.has(key)) {
@@ -654,10 +691,16 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({
                             {formatVerdict(d.verdict)}
                           </span>
                         </td>
-                        <td data-label={t.diagnostics.colDnsMs} className="mono text-[12px]">
+                        <td
+                          data-label={t.diagnostics.colDnsMs}
+                          className="mono text-[12px] whitespace-nowrap"
+                        >
                           {d.dnsMs !== null ? `${Math.round(d.dnsMs)} ms` : "—"}
                         </td>
-                        <td data-label={t.diagnostics.colTlsMs} className="mono text-[12px]">
+                        <td
+                          data-label={t.diagnostics.colTlsMs}
+                          className="mono text-[12px] whitespace-nowrap"
+                        >
                           {d.tlsHttpsMs !== null ? `${Math.round(d.tlsHttpsMs)} ms` : "—"}
                         </td>
                         <td
@@ -786,43 +829,152 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({
               {t.diagnostics.noBrowsers}
             </div>
           ) : (
-            <div className="space-y-2">
-              {browsers.map((b) => (
-                <div
-                  key={b.browser}
-                  style={{
-                    backgroundColor: "var(--surface-elevated)",
-                    borderRadius: "var(--control-radius)",
-                  }}
-                  className="px-3 py-2.5 flex items-start justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <div className="font-semibold text-[12.5px]">{b.browser}</div>
-                    <div style={{ color: "var(--text-muted)" }} className="text-[11.5px] mt-0.5">
-                      {lang === "ru" ? b.detailRu : b.detailEn}
-                    </div>
-                    {b.dohTemplate && (
-                      <div
-                        style={{ color: "var(--text-secondary)" }}
-                        className="mono text-[11px] mt-1 truncate selectable"
-                      >
-                        {b.dohTemplate}
-                      </div>
-                    )}
-                  </div>
-                  <span
-                    className="dp-badge shrink-0"
-                    style={{
-                      backgroundColor: b.bypassesSystemDns
-                        ? "var(--warning-bg)"
-                        : "var(--success-bg)",
-                      color: b.bypassesSystemDns ? "var(--warning)" : "var(--success)",
-                    }}
-                  >
-                    {b.bypassesSystemDns ? t.diagnostics.bypassesDns : t.diagnostics.followsOs}
+            <div className="space-y-2.5">
+              {resolvers.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                  <span style={{ color: "var(--text-muted)" }}>
+                    {t.diagnostics.browserTargetResolver}:
                   </span>
+                  <select
+                    aria-label={t.diagnostics.browserTargetResolver}
+                    value={browserTargetResolver?.id ?? ""}
+                    onChange={(e) => setBrowserResolverId(e.target.value)}
+                    className="dp-input h-7.5 w-56 text-[12px]"
+                  >
+                    {resolvers.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-              ))}
+              )}
+
+              <div className="space-y-2">
+                {browsers.map((b) => {
+                  const canManage = Boolean(b.canManagePolicy && b.browserId);
+                  const isBusy = Boolean(b.browserId && browserPolicyBusyId === b.browserId);
+                  return (
+                    <div
+                      key={b.browserId || b.browser}
+                      style={{
+                        backgroundColor: "var(--surface-elevated)",
+                        borderRadius: "var(--control-radius)",
+                      }}
+                      className="px-3 py-2.5 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-semibold text-[12.5px]">{b.browser}</span>
+                            {b.policyScope && (
+                              <span
+                                className="mono px-1.5 py-0.5 rounded text-[10px]"
+                                style={{
+                                  backgroundColor: "var(--info-bg)",
+                                  color: "var(--info)",
+                                }}
+                              >
+                                {t.diagnostics.browserPolicyScopePrefix}: {b.policyScope}
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ color: "var(--text-muted)" }} className="text-[11.5px] mt-0.5">
+                            {lang === "ru" ? b.detailRu : b.detailEn}
+                          </div>
+                          {b.dohTemplate && (
+                            <div
+                              style={{ color: "var(--text-secondary)" }}
+                              className="mono text-[11px] mt-1 truncate selectable"
+                              title={b.dohTemplate}
+                            >
+                              {b.dohTemplate}
+                            </div>
+                          )}
+                        </div>
+                        <span
+                          className="dp-badge shrink-0"
+                          style={{
+                            backgroundColor: b.bypassesSystemDns
+                              ? "var(--warning-bg)"
+                              : "var(--success-bg)",
+                            color: b.bypassesSystemDns ? "var(--warning)" : "var(--success)",
+                          }}
+                        >
+                          {b.bypassesSystemDns ? t.diagnostics.bypassesDns : t.diagnostics.followsOs}
+                        </span>
+                      </div>
+
+                      {canManage && b.browserId ? (
+                        <div
+                          className="flex flex-wrap items-center gap-1.5 pt-1.5"
+                          style={{ borderTop: "1px solid var(--border-subtle)" }}
+                        >
+                          <button
+                            type="button"
+                            disabled={isBusy || !browserTargetResolver}
+                            title={browserTargetResolver?.dohUrl}
+                            onClick={() => {
+                              if (browserTargetResolver && b.browserId) {
+                                onSetBrowserPolicy(
+                                  b.browserId,
+                                  "apply-doh",
+                                  browserTargetResolver.id
+                                );
+                              }
+                            }}
+                            className="dp-btn dp-btn-primary h-7 px-2.5 text-[11.5px]"
+                          >
+                            <Lock size={11} />
+                            {t.diagnostics.browserApplyDoh}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              if (b.browserId) {
+                                onSetBrowserPolicy(b.browserId, "follow-system-dns");
+                              }
+                            }}
+                            className="dp-btn h-7 px-2.5 text-[11.5px]"
+                          >
+                            <ShieldCheck size={11} />
+                            {t.diagnostics.browserFollowOs}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              if (b.browserId) {
+                                onSetBrowserPolicy(b.browserId, "reset-policy");
+                              }
+                            }}
+                            className="dp-btn h-7 px-2.5 text-[11.5px]"
+                          >
+                            <RotateCcw size={11} />
+                            {t.diagnostics.browserResetPolicy}
+                          </button>
+                        </div>
+                      ) : (
+                        <div
+                          className="text-[11px] pt-1"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {t.diagnostics.browserPolicyUnsupported}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div
+                className="text-[11px] leading-snug flex items-start gap-1.5"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <Info size={12} className="shrink-0 mt-0.5" style={{ color: "var(--info)" }} />
+                <span>{t.diagnostics.browserPolicyHint}</span>
+              </div>
             </div>
           )}
         </section>

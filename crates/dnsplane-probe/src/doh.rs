@@ -28,6 +28,7 @@ pub async fn query_doh_raw(
     let port = parsed.port_or_known_default().unwrap_or(443);
 
     let mut builder = reqwest::Client::builder()
+        .no_proxy()
         .connect_timeout(timeout.min(Duration::from_secs(3)))
         .timeout(timeout)
         .user_agent("DNSPlane/1.0");

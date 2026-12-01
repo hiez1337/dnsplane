@@ -32,7 +32,7 @@
 - **Windows 11 Native DoH:** Writes `DohFlags` and encrypted templates directly to Windows adapters—once applied, you can exit the app completely.
 - **Split-DNS Local Proxy:** Optional local Windows Service (`127.0.0.53:53` / `127.0.0.1` / `::1`) for domain-level routing, `AAAA` suppression, `HTTPS`/`SVCB` (QUIC) stripping, and Windows 10 support.
 - **35 Curated Offline Resolvers + Personal Endpoints:** Built-in catalog with trust-tier labels, parallel latency testing, and custom **NextDNS**, **AdGuard Private**, and **Control D** support.
-- **End-to-End Diagnostics:** Verifies the full **DoH → IP → strict TLS SNI → HTTP** path, audits browser Secure DNS settings (Chrome, Edge, Brave, Vivaldi, Opera, Firefox), and checks Wi-Fi Captive Portals.
+- **End-to-End Diagnostics:** Verifies the full **DoH → IP → strict TLS SNI → HTTP** path, audits browser Secure DNS settings (Chrome, Edge, Yandex Browser, Brave, Vivaldi, Opera / GX, Chromium, Firefox, Zen), and checks Wi-Fi Captive Portals.
 - **Safety First:** Full **Dry-Run Preview** before applying, automatic snapshots of adapter DNS & Windows **NRPT** policies, **5-minute Captive Portal pause**, and one-click **Panic DHCP Reset** that preserves active VPN routes.
 
 <details>
@@ -95,6 +95,9 @@ The portable `dnsplane.exe` binary includes a full CLI with `--json` output and 
 .\dnsplane.exe probe cloudflare --json
 .\dnsplane.exe nrpt status --json
 .\dnsplane.exe browser-audit --json
+.\dnsplane.exe browser-dns chrome apply --resolver comss --json
+.\dnsplane.exe browser-dns chrome follow-os --json
+.\dnsplane.exe browser-dns chrome reset --json
 .\dnsplane.exe captive-check --json
 .\dnsplane.exe backups list --json
 .\dnsplane.exe --help

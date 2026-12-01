@@ -200,7 +200,24 @@ async fn query_doh_candidates(
         }
     }
 
-    Err(last_err.unwrap_or_else(|| anyhow::anyhow!("all candidate DoH endpoints failed")))
+    let tested_ips: Vec<String> = candidate_ips
+        .iter()
+        .flatten()
+        .map(|ip| ip.to_string())
+        .collect();
+    let cause = last_err
+        .map(|e| e.to_string())
+        .unwrap_or_else(|| "request timed out or connection reset".to_string());
+    if tested_ips.is_empty() {
+        Err(anyhow::anyhow!(cause))
+    } else {
+        Err(anyhow::anyhow!(
+            "DoH failed on all {} IP(s) ({}): {}",
+            tested_ips.len(),
+            tested_ips.join(", "),
+            cause
+        ))
+    }
 }
 
 pub async fn run_availability_matrix(
@@ -383,6 +400,63 @@ fn compute_recommendations(
     scored.into_iter().take(3).map(|(_, _, id)| id).collect()
 }
 
+pub fn normalize_probe_domain(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let host = if trimmed.contains("://") {
+        Url::parse(trimmed)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string))?
+    } else {
+        // Strip path/query/port if user pasted "chatgpt.com/chat" or "example.com:443"
+        let no_path = trimmed.split(['/', '?', '#']).next().unwrap_or("");
+        no_path.split(':').next().unwrap_or("").to_string()
+    };
+    let clean = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if clean.is_empty() || clean.contains(char::is_whitespace) || clean.parse::<IpAddr>().is_ok() {
+        return None;
+    }
+    Some(clean)
+}
+
+fn is_sinkhole_or_hijacked_ipv4(ip: Ipv4Addr, excluded: &HashSet<String>) -> bool {
+    ip.is_unspecified()
+        || ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        || excluded.contains(&ip.to_string())
+}
+
+fn classify_http_probe_status(domain: &str, code: u16) -> Option<DomainVerdict> {
+    let dom = domain.to_ascii_lowercase();
+    if code == 451 {
+        return Some(DomainVerdict::GeoBlocked403);
+    }
+    if code == 403
+        && matches!(
+            dom.as_str(),
+            "chatgpt.com"
+                | "claude.ai"
+                | "gemini.google.com"
+                | "aistudio.google.com"
+                | "antigravity.google"
+                | "api.openai.com"
+                | "cloudcode-pa.googleapis.com"
+        )
+    {
+        return Some(DomainVerdict::GeoBlocked403);
+    }
+    // 502/503/504 on SNI relays or origin gateways indicates an unhealthy/unreachable backend, not OK.
+    if matches!(code, 502..=504) {
+        return None;
+    }
+    Some(DomainVerdict::Ok)
+}
+
 /// Deep end-to-end verification: DNS resolution -> sinkhole check -> strict WebPKI TLS + HTTPS status.
 pub async fn run_deep_probe(
     resolver: &ResolverProfile,
@@ -399,15 +473,28 @@ pub async fn run_deep_probe(
     let target_list: Vec<String> = if domains.is_empty() {
         DEFAULT_E2E_DOMAINS.iter().map(|s| (*s).to_string()).collect()
     } else {
-        domains.to_vec()
+        let mut seen = HashSet::new();
+        let mut normalized = Vec::new();
+        for d in domains {
+            if let Some(clean) = normalize_probe_domain(d)
+                && seen.insert(clean.clone())
+            {
+                normalized.push(clean);
+            }
+        }
+        if normalized.is_empty() {
+            DEFAULT_E2E_DOMAINS.iter().map(|s| (*s).to_string()).collect()
+        } else {
+            normalized
+        }
     };
 
     let mut results = Vec::with_capacity(target_list.len());
     let mut preferred_doh_ip: Option<IpAddr> = None;
 
-    // For multi-IP pools, probe the first domain first so we discover a live DoH node once
-    // and reuse it as the primary candidate for the remaining domains without N×M amplification.
-    let remaining_domains = if candidate_ips.len() > 1 && target_list.len() > 1 {
+    // For multi-domain probes, probe domain #0 first to discover a live DoH node once and
+    // avoid N×M redundant timeouts when the entire DoH pool is unreachable.
+    let remaining_domains = if target_list.len() > 1 {
         let first_res = probe_domain_e2e(
             &resolver.doh_url,
             None,
@@ -421,8 +508,31 @@ pub async fn run_deep_probe(
             .doh_server_ip
             .as_deref()
             .and_then(|s| s.parse::<IpAddr>().ok());
-        results.push(first_res);
-        &target_list[1..]
+
+        // Short-circuit if every DoH candidate failed with zero network response on domain #0:
+        // prevents repeating 7 × 7 = 49 dead sockets and doubling probe wall time.
+        if first_res.verdict == DomainVerdict::DnsFailed && first_res.doh_server_ip.is_none() {
+            let shared_detail = first_res.detail.clone();
+            results.push(first_res);
+            for dom in &target_list[1..] {
+                results.push(DeepDomainResult {
+                    domain: dom.clone(),
+                    verdict: DomainVerdict::DnsFailed,
+                    dns_ms: None,
+                    tls_https_ms: None,
+                    http_status: None,
+                    resolved_ipv4: vec![],
+                    resolved_ipv6: vec![],
+                    doh_server_ip: None,
+                    connected_ip: None,
+                    detail: shared_detail.clone(),
+                });
+            }
+            &target_list[target_list.len()..]
+        } else {
+            results.push(first_res);
+            &target_list[1..]
+        }
     } else {
         &target_list[..]
     };
@@ -524,37 +634,54 @@ async fn probe_domain_e2e(
         timeout
     };
 
-    let a_res = if let Some(pref) = preferred_doh_ip {
-        match query_doh_raw(doh_url, &q_a, Some(pref), per_try_timeout).await {
-            Ok(outcome) => Ok(outcome),
-            Err(first_err) => {
-                let others: Vec<Option<IpAddr>> = candidate_doh_ips
-                    .iter()
-                    .copied()
-                    .filter(|c| *c != Some(pref))
-                    .collect();
-                if others.is_empty() {
-                    Err(first_err)
-                } else {
-                    query_doh_candidates(doh_url, &q_a, &others, per_try_timeout).await
+    let aaaa_timeout = per_try_timeout.min(Duration::from_millis(1500));
+    let (a_res, aaaa_ips) = if let Some(pref) = preferred_doh_ip {
+        let a_fut = async {
+            match query_doh_raw(doh_url, &q_a, Some(pref), per_try_timeout).await {
+                Ok(outcome) => Ok(outcome),
+                Err(first_err) => {
+                    let others: Vec<Option<IpAddr>> = candidate_doh_ips
+                        .iter()
+                        .copied()
+                        .filter(|c| *c != Some(pref))
+                        .collect();
+                    if others.is_empty() {
+                        Err(first_err)
+                    } else {
+                        query_doh_candidates(doh_url, &q_a, &others, per_try_timeout).await
+                    }
                 }
             }
-        }
+        };
+        let aaaa_fut = async {
+            if let Some(qa) = q_aaaa {
+                match query_doh_raw(doh_url, &qa, Some(pref), aaaa_timeout).await {
+                    Ok(o) => parse_response(&o.wire_response)
+                        .map(|p| p.aaaa_records.into_iter().map(|ip| ip.to_string()).collect())
+                        .unwrap_or_default(),
+                    Err(_) => vec![],
+                }
+            } else {
+                vec![]
+            }
+        };
+        tokio::join!(a_fut, aaaa_fut)
     } else {
-        query_doh_candidates(doh_url, &q_a, candidate_doh_ips, per_try_timeout).await
+        let a_out = query_doh_candidates(doh_url, &q_a, candidate_doh_ips, per_try_timeout).await;
+        let used = a_out.as_ref().ok().and_then(|o| o.used_ip);
+        let aaaa = match (a_out.is_ok(), q_aaaa) {
+            (true, Some(qa)) => match query_doh_raw(doh_url, &qa, used, aaaa_timeout).await {
+                Ok(o) => parse_response(&o.wire_response)
+                    .map(|p| p.aaaa_records.into_iter().map(|ip| ip.to_string()).collect())
+                    .unwrap_or_default(),
+                Err(_) => vec![],
+            },
+            _ => vec![],
+        };
+        (a_out, aaaa)
     };
 
     let used_doh_ip: Option<IpAddr> = a_res.as_ref().ok().and_then(|o| o.used_ip);
-    let aaaa_ips: Vec<String> = match (a_res.is_ok(), q_aaaa) {
-        (true, Some(qa)) => match query_doh_raw(doh_url, &qa, used_doh_ip, per_try_timeout).await {
-            Ok(o) => parse_response(&o.wire_response)
-                .map(|p| p.aaaa_records.into_iter().map(|ip| ip.to_string()).collect())
-                .unwrap_or_default(),
-            Err(_) => vec![],
-        },
-        _ => vec![],
-    };
-
     let used_doh_ip_str = used_doh_ip.map(|ip| ip.to_string());
 
     let (dns_ms, ipv4s) = match a_res {
@@ -611,7 +738,7 @@ async fn probe_domain_e2e(
     let ipv4_strings: Vec<String> = ipv4s.iter().map(|ip| ip.to_string()).collect();
     if ipv4s
         .iter()
-        .any(|ip| *ip == Ipv4Addr::UNSPECIFIED || ip.is_loopback() || excluded.contains(&ip.to_string()))
+        .any(|ip| is_sinkhole_or_hijacked_ipv4(*ip, excluded))
     {
         return DeepDomainResult {
             domain: domain.to_string(),
@@ -623,7 +750,7 @@ async fn probe_domain_e2e(
             resolved_ipv6: aaaa_ips,
             doh_server_ip: used_doh_ip_str,
             connected_ip: None,
-            detail: Some("Sinkhole or excluded IP returned".to_string()),
+            detail: Some("Sinkhole, private, or excluded IP returned".to_string()),
         };
     }
 
@@ -631,10 +758,15 @@ async fn probe_domain_e2e(
     let mut last_err = String::new();
     let mut last_is_timeout = false;
     let mut last_target_ip: Option<String> = None;
+    let mut last_bad_gateway: Option<(u16, f64, String)> = None;
     for target_ip in ipv4s.iter().take(2) {
         last_target_ip = Some(target_ip.to_string());
+        // Use HTTP/1.1 + no_proxy for the E2E HTTPS HEAD probe: TLS 1.3 + strict WebPKI SNI is identical,
+        // bypasses system HTTP proxies, and avoids false-positive HTTP/2 RST_STREAM errors (e.g. gemini.google.com).
         let client = match reqwest::Client::builder()
+            .no_proxy()
             .resolve(domain, SocketAddr::new(IpAddr::V4(*target_ip), 443))
+            .http1_only()
             .connect_timeout(timeout.min(Duration::from_secs(3)))
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
@@ -655,29 +787,59 @@ async fn probe_domain_e2e(
             Ok(resp) => {
                 let elapsed = (t0.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
                 let code = resp.status().as_u16();
-                let verdict = if code == 403 && matches!(domain, "chatgpt.com" | "claude.ai" | "gemini.google.com") {
-                    DomainVerdict::GeoBlocked403
-                } else {
-                    DomainVerdict::Ok
-                };
-                return DeepDomainResult {
-                    domain: domain.to_string(),
-                    verdict,
-                    dns_ms,
-                    tls_https_ms: Some(elapsed),
-                    http_status: Some(code),
-                    resolved_ipv4: ipv4_strings,
-                    resolved_ipv6: aaaa_ips,
-                    doh_server_ip: used_doh_ip_str,
-                    connected_ip: Some(target_ip.to_string()),
-                    detail: Some(format!("TLS valid -> HTTP {code} via {target_ip}")),
-                };
+                let cf_challenge = resp
+                    .headers()
+                    .get("cf-mitigated")
+                    .and_then(|v| v.to_str().ok())
+                    .map(|s| s.to_string());
+                match classify_http_probe_status(domain, code) {
+                    Some(verdict) => {
+                        let detail = match (&cf_challenge, code) {
+                            (Some(cf), 403) => format!(
+                                "TLS valid -> HTTP 403 (Cloudflare {cf}) via {target_ip}"
+                            ),
+                            _ => format!("TLS valid -> HTTP {code} via {target_ip}"),
+                        };
+                        return DeepDomainResult {
+                            domain: domain.to_string(),
+                            verdict,
+                            dns_ms,
+                            tls_https_ms: Some(elapsed),
+                            http_status: Some(code),
+                            resolved_ipv4: ipv4_strings,
+                            resolved_ipv6: aaaa_ips,
+                            doh_server_ip: used_doh_ip_str,
+                            connected_ip: Some(target_ip.to_string()),
+                            detail: Some(detail),
+                        };
+                    }
+                    None => {
+                        // 502/503/504 gateway failure on this target IP; try next IP if available.
+                        last_bad_gateway = Some((code, elapsed, target_ip.to_string()));
+                        last_err = format!("Upstream/SNI proxy returned HTTP {code} via {target_ip}");
+                    }
+                }
             }
             Err(e) => {
                 last_is_timeout = e.is_timeout();
                 last_err = format_error_chain(&e);
             }
         }
+    }
+
+    if let Some((code, elapsed, ip)) = last_bad_gateway {
+        return DeepDomainResult {
+            domain: domain.to_string(),
+            verdict: DomainVerdict::TlsReset,
+            dns_ms,
+            tls_https_ms: Some(elapsed),
+            http_status: Some(code),
+            resolved_ipv4: ipv4_strings,
+            resolved_ipv6: aaaa_ips,
+            doh_server_ip: used_doh_ip_str,
+            connected_ip: Some(ip.clone()),
+            detail: Some(format!("Gateway/proxy error HTTP {code} via {ip}")),
+        };
     }
 
     let verdict = classify_tls_error_str(last_is_timeout, &last_err);
@@ -698,6 +860,7 @@ async fn probe_domain_e2e(
 
 pub async fn check_captive_portal() -> CaptivePortalStatus {
     let client = match reqwest::Client::builder()
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(3))
         .build()
@@ -911,5 +1074,51 @@ mod tests {
         assert_eq!(report.doh_server_ip, None);
         assert_eq!(report.domains[0].verdict, DomainVerdict::DnsFailed);
         assert_eq!(report.domains[0].doh_server_ip, None);
+    }
+
+    #[test]
+    fn normalizes_pasted_urls_and_rejects_raw_ips() {
+        assert_eq!(
+            normalize_probe_domain("https://ChatGPT.com/c/123?ref=abc").as_deref(),
+            Some("chatgpt.com")
+        );
+        assert_eq!(
+            normalize_probe_domain("  GEMINI.google.com.  ").as_deref(),
+            Some("gemini.google.com")
+        );
+        assert_eq!(
+            normalize_probe_domain("example.com:443/path").as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(normalize_probe_domain("1.1.1.1"), None);
+        assert_eq!(normalize_probe_domain("   "), None);
+    }
+
+    #[test]
+    fn detects_private_and_rfc1918_sinkholes_and_classifies_http_statuses() {
+        let excluded = answer_sinkhole_ips();
+        assert!(is_sinkhole_or_hijacked_ipv4(Ipv4Addr::new(192, 168, 1, 1), &excluded));
+        assert!(is_sinkhole_or_hijacked_ipv4(Ipv4Addr::new(10, 0, 0, 1), &excluded));
+        assert!(is_sinkhole_or_hijacked_ipv4(Ipv4Addr::new(169, 254, 1, 1), &excluded));
+        assert!(!is_sinkhole_or_hijacked_ipv4(Ipv4Addr::new(140, 82, 121, 4), &excluded));
+
+        assert_eq!(
+            classify_http_probe_status("ChatGPT.com", 403),
+            Some(DomainVerdict::GeoBlocked403)
+        );
+        assert_eq!(
+            classify_http_probe_status("aistudio.google.com", 403),
+            Some(DomainVerdict::GeoBlocked403)
+        );
+        assert_eq!(
+            classify_http_probe_status("example.com", 451),
+            Some(DomainVerdict::GeoBlocked403)
+        );
+        assert_eq!(classify_http_probe_status("chatgpt.com", 502), None);
+        assert_eq!(classify_http_probe_status("chatgpt.com", 503), None);
+        assert_eq!(
+            classify_http_probe_status("api.openai.com", 421),
+            Some(DomainVerdict::Ok)
+        );
     }
 }

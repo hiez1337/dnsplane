@@ -6,6 +6,7 @@ import type {
   AvailabilityMatrix,
   BackupSnapshot,
   BrowserDnsFinding,
+  BrowserPolicyMode,
   CaptivePortalStatus,
   DeepProbeReport,
   FullStatusPayload,
@@ -384,6 +385,42 @@ let mockStatus: FullStatusPayload = {
   captivePaused: false,
 };
 
+let mockBrowsers: BrowserDnsFinding[] = [
+  {
+    browserId: "chrome",
+    browser: "Google Chrome",
+    mode: "automatic-secure",
+    bypassesSystemDns: true,
+    dohTemplate: null,
+    policyScope: null,
+    canManagePolicy: true,
+    detailEn: "Automatic Secure DNS enabled — browser may auto-upgrade to its own DoH provider and bypass Split-DNS.",
+    detailRu: "Включён авто-режим Secure DNS — браузер может самостоятельно переключаться на DoH в обход Split-DNS.",
+  },
+  {
+    browserId: "edge",
+    browser: "Microsoft Edge",
+    mode: "custom-secure",
+    bypassesSystemDns: true,
+    dohTemplate: "https://dns.google/dns-query",
+    policyScope: null,
+    canManagePolicy: true,
+    detailEn: "Custom browser DoH bypasses Windows DNS & Split-DNS",
+    detailRu: "Свой DoH в браузере обходит системный DNS и Split-DNS",
+  },
+  {
+    browserId: "yandex",
+    browser: "Yandex Browser",
+    mode: "policy-enforced",
+    bypassesSystemDns: true,
+    dohTemplate: "https://cloudflare-dns.com/dns-query{?dns}",
+    policyScope: "HKLM",
+    canManagePolicy: true,
+    detailEn: "Managed by Windows policy (HKLM): Automatic Secure DNS (DnsOverHttpsMode=automatic).",
+    detailRu: "Политика Windows (HKLM): авто-режим Secure DNS (DnsOverHttpsMode=automatic).",
+  },
+];
+
 export const api = {
   getFullStatus: async (): Promise<FullStatusPayload> =>
     isTauriRuntime() ? invoke("get_full_status") : { ...mockStatus, settings: { ...mockSettings } },
@@ -520,24 +557,62 @@ export const api = {
 
   runBrowserAudit: async (): Promise<BrowserDnsFinding[]> => {
     if (isTauriRuntime()) return invoke("run_browser_audit");
-    return [
-      {
-        browser: "Google Chrome",
-        mode: "automatic-secure",
+    return mockBrowsers.map((b) => ({ ...b }));
+  },
+
+  setBrowserDnsPolicy: async (
+    browserId: string,
+    mode: BrowserPolicyMode,
+    opts?: { resolverId?: string; dohUrl?: string }
+  ): Promise<BrowserDnsFinding[]> => {
+    if (isTauriRuntime()) {
+      return invoke("set_browser_dns_policy", {
+        browserId,
+        mode,
+        resolverId: opts?.resolverId ?? null,
+        dohUrl: opts?.dohUrl ?? null,
+      });
+    }
+    const prof = opts?.resolverId
+      ? MOCK_CATALOG.resolvers.find((r) => r.id === opts.resolverId)
+      : undefined;
+    const targetUrl = opts?.dohUrl ?? prof?.dohUrl ?? "https://cloudflare-dns.com/dns-query";
+    mockBrowsers = mockBrowsers.map((b) => {
+      if (b.browserId !== browserId) return b;
+      const scope = b.policyScope ?? "HKCU";
+      if (mode === "apply-doh") {
+        return {
+          ...b,
+          mode: "policy-enforced",
+          bypassesSystemDns: true,
+          dohTemplate: targetUrl,
+          policyScope: scope,
+          detailEn: `Managed by Windows policy (${scope}): forced Secure DNS (${targetUrl}).`,
+          detailRu: `Политика Windows (${scope}): принудительный Secure DNS (${targetUrl}).`,
+        };
+      }
+      if (mode === "follow-system-dns") {
+        return {
+          ...b,
+          mode: "policy-enforced",
+          bypassesSystemDns: false,
+          dohTemplate: null,
+          policyScope: scope,
+          detailEn: `Managed by Windows policy (${scope}): Secure DNS is OFF — follows Windows DNS / Split-DNS.`,
+          detailRu: `Политика Windows (${scope}): Secure DNS выключен — браузер использует системный DNS / Split-DNS.`,
+        };
+      }
+      return {
+        ...b,
+        mode: "system-default",
         bypassesSystemDns: false,
         dohTemplate: null,
-        detailEn: "Automatic Secure DNS (follows OS DoH configuration)",
-        detailRu: "Автоматический Secure DNS (следует системному DoH Windows)",
-      },
-      {
-        browser: "Microsoft Edge",
-        mode: "custom-secure",
-        bypassesSystemDns: true,
-        dohTemplate: "https://dns.google/dns-query",
-        detailEn: "Custom browser DoH bypasses Windows DNS & Split-DNS",
-        detailRu: "Свой DoH в браузере обходит системный DNS и Split-DNS",
-      },
-    ];
+        policyScope: null,
+        detailEn: "Uses system DNS settings.",
+        detailRu: "Использует системные настройки DNS.",
+      };
+    });
+    return mockBrowsers.map((b) => ({ ...b }));
   },
 
   runCaptivePortalCheck: async (): Promise<CaptivePortalStatus> => {

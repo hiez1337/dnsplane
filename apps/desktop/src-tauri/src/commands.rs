@@ -1,4 +1,4 @@
-use crate::cli::{ElevatedPlan, ElevatedResult};
+use crate::cli::{ElevatedPlan, ElevatedResult, execute_browser_policy};
 use dnsplane_core::catalog_sync::sync_catalog_from_url;
 use dnsplane_core::model::{
     AppSettings, BackupSnapshot, ResolverCatalog, ResolverCategory, SplitDnsRule, TargetMode,
@@ -7,8 +7,9 @@ use dnsplane_core::model::{
 use dnsplane_core::personal_doh::{PersonalProvider, build_personal_resolver};
 use dnsplane_core::store::ConfigStore;
 use dnsplane_probe::{
-    AvailabilityMatrix, BrowserDnsFinding, CaptivePortalStatus, DeepProbeReport, ProbeGoal,
-    audit_installed_browsers, check_captive_portal, run_availability_matrix, run_deep_probe,
+    AvailabilityMatrix, BrowserDnsFinding, BrowserPolicyAction, CaptivePortalStatus,
+    DeepProbeReport, ProbeGoal, audit_installed_browsers, check_captive_portal,
+    run_availability_matrix, run_deep_probe,
 };
 use dnsplane_proxy::{ProxyStats, QueryEvent};
 use dnsplane_win::{
@@ -246,6 +247,47 @@ pub async fn run_e2e_probe(
 #[tauri::command]
 pub fn run_browser_audit() -> Vec<BrowserDnsFinding> {
     audit_installed_browsers()
+}
+
+#[tauri::command]
+pub async fn set_browser_dns_policy(
+    state: State<'_, AppState>,
+    browser_id: String,
+    mode: String,
+    resolver_id: Option<String>,
+    doh_url: Option<String>,
+) -> Result<Vec<BrowserDnsFinding>, String> {
+    let action = match mode.trim().to_ascii_lowercase().as_str() {
+        "apply-doh" | "apply" => {
+            let resolved_url = if let Some(url) = doh_url.filter(|s| !s.trim().is_empty()) {
+                url
+            } else if let Some(res_id) = resolver_id.filter(|s| !s.trim().is_empty()) {
+                let cat = state.store.effective_catalog();
+                cat.resolvers
+                    .into_iter()
+                    .find(|r| r.id.eq_ignore_ascii_case(&res_id))
+                    .map(|r| r.doh_url)
+                    .ok_or_else(|| format!("Unknown resolver: {res_id}"))?
+            } else {
+                return Err("Missing resolverId or dohUrl for apply-doh".to_string());
+            };
+            BrowserPolicyAction::ApplyDoh {
+                doh_url: resolved_url,
+            }
+        }
+        "follow-system-dns" | "follow-os" | "off" => BrowserPolicyAction::FollowSystemDns,
+        "reset-policy" | "reset" => BrowserPolicyAction::ResetPolicy,
+        other => {
+            return Err(format!(
+                "Unknown browser policy mode '{other}' (expected apply-doh | follow-system-dns | reset-policy)"
+            ));
+        }
+    };
+
+    execute_browser_policy(browser_id, action)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(audit_installed_browsers())
 }
 
 #[tauri::command]

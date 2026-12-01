@@ -50,6 +50,7 @@ impl BootstrapResolver {
                 return Ok(vec![IpAddr::V4(bs_ip)]);
             }
             let client = match reqwest::Client::builder()
+                .no_proxy()
                 .resolve(bs_host, SocketAddr::new(IpAddr::V4(bs_ip), 443))
                 .connect_timeout(Duration::from_millis(1800))
                 .timeout(Duration::from_millis(2500))

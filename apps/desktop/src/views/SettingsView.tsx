@@ -225,7 +225,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="flex items-center justify-between">
           <h2 className="text-[13.5px] font-semibold m-0">{t.settings.aboutTitle}</h2>
           <span className="mono text-[11.5px]" style={{ color: "var(--text-muted)" }}>
-            v1.0.1 · MIT License
+            v1.0.2 · MIT License
           </span>
         </div>
         <p style={{ color: "var(--text-secondary)" }} className="text-[12.5px] m-0">

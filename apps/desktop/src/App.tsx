@@ -20,6 +20,7 @@ import type {
   AvailabilityMatrix,
   BackupSnapshot,
   BrowserDnsFinding,
+  BrowserPolicyMode,
   CaptivePortalStatus,
   DeepProbeReport,
   FullStatusPayload,
@@ -53,6 +54,7 @@ export const App: React.FC = () => {
   const [probingMatrix, setProbingMatrix] = useState(false);
   const [probingDeep, setProbingDeep] = useState(false);
   const [auditingBrowsers, setAuditingBrowsers] = useState(false);
+  const [browserPolicyBusyId, setBrowserPolicyBusyId] = useState<string | null>(null);
   const [checkingCaptive, setCheckingCaptive] = useState(false);
   const [syncingCatalog, setSyncingCatalog] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -458,6 +460,25 @@ export const App: React.FC = () => {
                     setBrowsers(await api.runBrowserAudit());
                   } finally {
                     setAuditingBrowsers(false);
+                  }
+                }}
+                browserPolicyBusyId={browserPolicyBusyId}
+                onSetBrowserPolicy={async (
+                  browserId: string,
+                  mode: BrowserPolicyMode,
+                  resolverId?: string
+                ) => {
+                  setBrowserPolicyBusyId(browserId);
+                  try {
+                    const updated = await api.setBrowserDnsPolicy(browserId, mode, {
+                      resolverId,
+                    });
+                    setBrowsers(updated);
+                    showToast("ok", t.diagnostics.browserPolicyUpdatedToast);
+                  } catch (err) {
+                    showToast("err", String(err));
+                  } finally {
+                    setBrowserPolicyBusyId(null);
                   }
                 }}
                 captive={captive}

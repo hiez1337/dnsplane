@@ -4,7 +4,8 @@ use dnsplane_core::catalog_sync::sync_catalog_from_url;
 use dnsplane_core::model::{BackupSnapshot, ResolverCategory, TargetMode};
 use dnsplane_core::store::ConfigStore;
 use dnsplane_probe::{
-    ProbeGoal, audit_installed_browsers, check_captive_portal, run_availability_matrix,
+    BrowserPolicyAction, ProbeGoal, apply_browser_policy, audit_installed_browsers,
+    browser_policy_requires_elevation, check_captive_portal, run_availability_matrix,
     run_deep_probe,
 };
 use dnsplane_win::{
@@ -152,8 +153,23 @@ pub enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Read-only audit of Chrome, Edge, Brave, Vivaldi, Opera & Firefox Secure DNS settings
+    /// Read-only audit of Chrome, Edge, Yandex, Brave, Vivaldi, Opera/GX, Chromium, Firefox & Zen Secure DNS settings
     BrowserAudit {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set or reset Windows Secure DNS policy for a browser (apply | follow-os | reset)
+    BrowserDns {
+        /// Browser ID (chrome, edge, yandex, brave, vivaldi, chromium, firefox)
+        browser_id: String,
+        /// Action: apply, follow-os, or reset
+        action: String,
+        /// Resolver ID from DNSPlane catalog (for 'apply')
+        #[arg(long)]
+        resolver: Option<String>,
+        /// Direct HTTPS DoH URL (for 'apply', overrides --resolver)
+        #[arg(long)]
+        url: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -195,6 +211,10 @@ pub enum ElevatedPlan {
     },
     InstallService,
     UninstallService,
+    SetBrowserPolicy {
+        browser_id: String,
+        action: BrowserPolicyAction,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -271,6 +291,25 @@ pub async fn restore_available_backup(
         ServiceResponse::Error { message } => bail!(message),
         response => bail!("Unexpected restore response: {response:?}"),
     }
+}
+
+pub async fn execute_browser_policy(
+    browser_id: String,
+    action: BrowserPolicyAction,
+) -> Result<String> {
+    let needs_elevation = browser_policy_requires_elevation(&browser_id, &action)?;
+    if !needs_elevation || is_elevated() {
+        return apply_browser_policy(&browser_id, &action);
+    }
+    let plan = ElevatedPlan::SetBrowserPolicy { browser_id, action };
+    let res: ElevatedResult = tokio::task::spawn_blocking(move || {
+        run_elevated_apply_plan(&plan, Duration::from_secs(30))
+    })
+    .await??;
+    if !res.ok {
+        bail!(res.message);
+    }
+    Ok(res.message)
 }
 
 pub async fn run_internal_apply(plan_path: PathBuf, result_path: PathBuf) -> Result<()> {
@@ -375,6 +414,22 @@ pub async fn run_internal_apply(plan_path: PathBuf, result_path: PathBuf) -> Res
                 nrpt_cleaned: None,
             },
         },
+        ElevatedPlan::SetBrowserPolicy { browser_id, action } => {
+            match apply_browser_policy(&browser_id, &action) {
+                Ok(message) => ElevatedResult {
+                    ok: true,
+                    message,
+                    apply_outcome: None,
+                    nrpt_cleaned: None,
+                },
+                Err(e) => ElevatedResult {
+                    ok: false,
+                    message: e.to_string(),
+                    apply_outcome: None,
+                    nrpt_cleaned: None,
+                },
+            }
+        }
     };
 
     let out_json = serde_json::to_string_pretty(&res)?;
@@ -682,10 +737,59 @@ pub async fn run_cli_command(cmd: Commands) -> Result<()> {
             } else {
                 for f in findings {
                     println!(
-                        "{:<18} | {:?} | bypass={} | {}",
-                        f.browser, f.mode, f.bypasses_system_dns, f.detail_en
+                        "{:<18} | {:<10} | {:?} | bypass={} | {}",
+                        f.browser,
+                        f.policy_scope.as_deref().unwrap_or("user"),
+                        f.mode,
+                        f.bypasses_system_dns,
+                        f.detail_en
                     );
                 }
+            }
+        }
+        Commands::BrowserDns {
+            browser_id,
+            action,
+            resolver,
+            url,
+            json,
+        } => {
+            let policy_action = match action.trim().to_ascii_lowercase().as_str() {
+                "apply" | "apply-doh" | "doh" => {
+                    let doh_url = if let Some(raw_url) = url {
+                        raw_url
+                    } else if let Some(res_id) = resolver {
+                        let cat = store.effective_catalog();
+                        let prof = cat
+                            .resolvers
+                            .into_iter()
+                            .find(|r| r.id.eq_ignore_ascii_case(&res_id))
+                            .with_context(|| format!("unknown resolver '{res_id}'"))?;
+                        prof.doh_url
+                    } else {
+                        bail!("'apply' requires either --resolver <id> or --url <https://...>");
+                    };
+                    BrowserPolicyAction::ApplyDoh { doh_url }
+                }
+                "follow-os" | "follow-system-dns" | "off" => BrowserPolicyAction::FollowSystemDns,
+                "reset" | "reset-policy" | "clear" => BrowserPolicyAction::ResetPolicy,
+                other => bail!(
+                    "unknown browser-dns action '{other}' (expected apply | follow-os | reset)"
+                ),
+            };
+            let message = execute_browser_policy(browser_id, policy_action).await?;
+            let browsers = audit_installed_browsers();
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "message": message,
+                        "browsers": browsers,
+                    }))?
+                );
+            } else {
+                println!("[OK] {message}");
+                println!("Restart the browser for the updated Windows policy to take effect.");
             }
         }
         Commands::CaptiveCheck { json } => {

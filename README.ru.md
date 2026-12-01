@@ -32,7 +32,7 @@
 - **Системный DoH в Windows 11:** записывает `DohFlags` и зашифрованные шаблоны напрямую в параметры адаптеров Windows — после применения программу можно закрыть.
 - **Локальный Split-DNS прокси:** опциональная служба Windows (`127.0.0.53:53` / `127.0.0.1` / `::1`) для маршрутизации по доменам, подавления `AAAA`, вырезания `HTTPS`/`SVCB` (QUIC) и поддержки Windows 10.
 - **35 проверенных резолверов + свои серверы:** встроенный офлайн-каталог с уровнями доверия, параллельным замером задержек и добавлением персональных адресов **NextDNS**, **AdGuard Private** и **Control D**.
-- **Сквозная диагностика:** проверка полного пути **DoH → IP → строгий TLS SNI → HTTP**, read-only аудит Secure DNS в браузерах (Chrome, Edge, Brave, Vivaldi, Opera, Firefox) и проверка Captive Portal.
+- **Сквозная диагностика:** проверка полного пути **DoH → IP → строгий TLS SNI → HTTP**, read-only аудит Secure DNS в браузерах (Chrome, Edge, Яндекс Браузер, Brave, Vivaldi, Opera / GX, Chromium, Firefox, Zen) и проверка Captive Portal.
 - **Безопасность и откат:** режим **Предпросмотра (Dry-Run)** до любых изменений, автоматические бэкапы DNS и правил Windows **NRPT**, **пауза на 5 минут для Wi-Fi** и кнопка **Сброс DHCP**, сохраняющая маршруты активного VPN.
 
 <details>
@@ -95,6 +95,9 @@ dnsplane/
 .\dnsplane.exe probe cloudflare --json
 .\dnsplane.exe nrpt status --json
 .\dnsplane.exe browser-audit --json
+.\dnsplane.exe browser-dns chrome apply --resolver comss --json
+.\dnsplane.exe browser-dns chrome follow-os --json
+.\dnsplane.exe browser-dns chrome reset --json
 .\dnsplane.exe captive-check --json
 .\dnsplane.exe backups list --json
 .\dnsplane.exe --help

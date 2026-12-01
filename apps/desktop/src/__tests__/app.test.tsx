@@ -283,4 +283,42 @@ describe("DNSPlane Desktop Frontend", () => {
     fireEvent.click(expandRow);
     expect(within(main).getByText("203.0.113.3")).toBeTruthy();
   });
+
+  it("audits browsers and manages Secure DNS policy (Apply DoH, Follow OS DNS, Reset)", async () => {
+    render(<App />);
+    await screen.findByText("Сетевой статус");
+
+    fireEvent.click(screen.getByRole("button", { name: "Диагностика" }));
+    const main = screen.getByRole("main");
+
+    fireEvent.click(within(main).getByRole("button", { name: "Аудит браузеров" }));
+    await waitFor(() => {
+      expect(within(main).getByText("Yandex Browser")).toBeTruthy();
+      expect(within(main).getByText("Политика: HKLM")).toBeTruthy();
+    });
+
+    // Switch browser DoH target to Comss.one DNS and apply to first browser (Chrome)
+    const targetSelect = within(main).getByLabelText("DoH для браузера");
+    fireEvent.change(targetSelect, { target: { value: "comss" } });
+
+    const applyButtons = within(main).getAllByRole("button", { name: "Задать DoH" });
+    fireEvent.click(applyButtons[0]);
+    await waitFor(() => {
+      expect(within(main).getByText("https://dns.comss.one/dns-query")).toBeTruthy();
+    });
+
+    // Set Chrome to follow Windows OS DNS
+    const followButtons = within(main).getAllByRole("button", { name: "Как в Windows" });
+    fireEvent.click(followButtons[0]);
+    await waitFor(() => {
+      expect(within(main).getAllByText("Использует системный DNS").length).toBeGreaterThanOrEqual(1);
+    });
+
+    // Reset Yandex Browser HKLM policy -> HKLM badge disappears
+    const resetButtons = within(main).getAllByRole("button", { name: "Сбросить" });
+    fireEvent.click(resetButtons[2]);
+    await waitFor(() => {
+      expect(within(main).queryByText("Политика: HKLM")).toBeNull();
+    });
+  });
 });
