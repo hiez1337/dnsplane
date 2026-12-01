@@ -579,7 +579,7 @@ export const api = {
     const targetUrl = opts?.dohUrl ?? prof?.dohUrl ?? "https://cloudflare-dns.com/dns-query";
     mockBrowsers = mockBrowsers.map((b) => {
       if (b.browserId !== browserId) return b;
-      const scope = b.policyScope ?? "HKCU";
+      const scope = "HKLM";
       if (mode === "apply-doh") {
         return {
           ...b,

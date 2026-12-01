@@ -867,7 +867,7 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-semibold text-[12.5px]">{b.browser}</span>
-                            {b.policyScope && (
+                            {b.policyScope ? (
                               <span
                                 className="mono px-1.5 py-0.5 rounded text-[10px]"
                                 style={{
@@ -876,6 +876,17 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({
                                 }}
                               >
                                 {t.diagnostics.browserPolicyScopePrefix}: {b.policyScope}
+                              </span>
+                            ) : (
+                              <span
+                                className="px-1.5 py-0.5 rounded text-[10px]"
+                                style={{
+                                  backgroundColor: "var(--surface-bg)",
+                                  color: "var(--text-muted)",
+                                  border: "1px solid var(--border-subtle)",
+                                }}
+                              >
+                                {t.diagnostics.browserSourceLocal}
                               </span>
                             )}
                           </div>
@@ -943,7 +954,8 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({
                           </button>
                           <button
                             type="button"
-                            disabled={isBusy}
+                            disabled={isBusy || !b.policyScope}
+                            title={!b.policyScope ? t.diagnostics.browserResetDisabledHint : undefined}
                             onClick={() => {
                               if (b.browserId) {
                                 onSetBrowserPolicy(b.browserId, "reset-policy");

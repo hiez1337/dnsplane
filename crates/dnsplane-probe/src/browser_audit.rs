@@ -139,34 +139,19 @@ fn normalize_doh_policy_url(raw: &str) -> Result<String> {
     Ok(trimmed.to_string())
 }
 
-fn has_hklm_policy(spec: &ManagedBrowserPolicySpec) -> bool {
-    let Ok(key) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(spec.policy_subkey) else {
-        return false;
-    };
-    match spec.engine {
-        PolicyEngine::Chromium => {
-            key.get_value::<String, _>("DnsOverHttpsMode").is_ok()
-                || key.get_value::<String, _>("DnsOverHttpsTemplates").is_ok()
-        }
-        PolicyEngine::Firefox => {
-            key.get_value::<u32, _>("Enabled").is_ok()
-                || key.get_value::<String, _>("ProviderURL").is_ok()
-        }
-    }
-}
-
 /// Checks whether applying `action` for `browser_id` requires Windows Administrator privileges.
-/// - Chromium-family browsers use HKCU without UAC unless an HKLM policy already exists (which takes precedence).
-/// - Firefox reads GPO from HKLM, so it always requires elevation.
+/// On Windows, both `HKLM\Software\Policies` and `HKCU\Software\Policies` carry an
+/// Administrators/SYSTEM-only write ACL (standard users only have `ReadKey`), so managing
+/// browser DNS policies always requires elevation.
 pub fn browser_policy_requires_elevation(
     browser_id: &str,
     action: &BrowserPolicyAction,
 ) -> Result<bool> {
-    let spec = find_managed_browser(browser_id)?;
+    let _spec = find_managed_browser(browser_id)?;
     if let BrowserPolicyAction::ApplyDoh { doh_url } = action {
         normalize_doh_policy_url(doh_url)?;
     }
-    Ok(spec.engine == PolicyEngine::Firefox || has_hklm_policy(spec))
+    Ok(true)
 }
 
 fn delete_value_if_present(key: &RegKey, name: &str) -> Result<()> {
@@ -266,7 +251,8 @@ fn apply_browser_policy_in_regkey(
     Ok(())
 }
 
-/// Applies or resets the Windows Secure DNS policy for a supported browser.
+/// Applies or resets the Windows Secure DNS policy for a supported browser in `HKLM`
+/// (the official Windows Group Policy hive) and cleans any shadowed per-user `HKCU` values.
 /// Returns a concise human-readable summary of what was changed.
 pub fn apply_browser_policy(browser_id: &str, action: &BrowserPolicyAction) -> Result<String> {
     let spec = find_managed_browser(browser_id)?;
@@ -274,39 +260,31 @@ pub fn apply_browser_policy(browser_id: &str, action: &BrowserPolicyAction) -> R
         normalize_doh_policy_url(doh_url)?;
     }
 
-    let use_hklm = spec.engine == PolicyEngine::Firefox || has_hklm_policy(spec);
-    let scope = if use_hklm { "HKLM" } else { "HKCU" };
-    let root = RegKey::predef(if use_hklm {
-        HKEY_LOCAL_MACHINE
-    } else {
-        HKEY_CURRENT_USER
-    });
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    apply_browser_policy_in_regkey(&hklm, spec.policy_subkey, spec.engine, action)?;
 
-    apply_browser_policy_in_regkey(&root, spec.policy_subkey, spec.engine, action)?;
-
-    // Keep HKCU clean when writing/resetting HKLM so no shadowed per-user override lingers.
-    if use_hklm {
-        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-        let _ = apply_browser_policy_in_regkey(
-            &hkcu,
-            spec.policy_subkey,
-            spec.engine,
-            &BrowserPolicyAction::ResetPolicy,
-        );
-    }
+    // Always clean any shadowed per-user HKCU policy values so HKLM stays the single source of truth
+    // and ResetPolicy leaves zero stale overrides behind.
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let _ = apply_browser_policy_in_regkey(
+        &hkcu,
+        spec.policy_subkey,
+        spec.engine,
+        &BrowserPolicyAction::ResetPolicy,
+    );
 
     let summary = match action {
         BrowserPolicyAction::ApplyDoh { doh_url } => format!(
-            "{} ({scope}): Secure DNS policy set to {}",
+            "{} (HKLM): Secure DNS policy set to {}",
             spec.display_name,
             doh_url.trim()
         ),
         BrowserPolicyAction::FollowSystemDns => format!(
-            "{} ({scope}): browser Secure DNS disabled (follows Windows DNS)",
+            "{} (HKLM): browser Secure DNS disabled (follows Windows DNS)",
             spec.display_name
         ),
         BrowserPolicyAction::ResetPolicy => format!(
-            "{} ({scope}): Windows Secure DNS policy removed",
+            "{} (HKLM): Windows Secure DNS policy removed",
             spec.display_name
         ),
     };
@@ -744,6 +722,28 @@ mod tests {
         assert!(find_managed_browser("firefox").is_ok());
         assert!(find_managed_browser("opera").is_err());
         assert!(find_managed_browser("unknown-browser").is_err());
+
+        // Windows Software\Policies ACL requires Administrator elevation for both Chromium and Firefox.
+        assert!(
+            browser_policy_requires_elevation("chrome", &BrowserPolicyAction::FollowSystemDns)
+                .unwrap()
+        );
+        assert!(
+            browser_policy_requires_elevation(
+                "yandex",
+                &BrowserPolicyAction::ApplyDoh {
+                    doh_url: "https://dns.comss.one/dns-query".to_string()
+                }
+            )
+            .unwrap()
+        );
+        assert!(
+            browser_policy_requires_elevation("firefox", &BrowserPolicyAction::ResetPolicy)
+                .unwrap()
+        );
+        assert!(
+            browser_policy_requires_elevation("opera", &BrowserPolicyAction::ResetPolicy).is_err()
+        );
     }
 
     #[test]

@@ -85,7 +85,7 @@ describe("DNSPlane Desktop Frontend", () => {
     fireEvent.click(screen.getByRole("button", { name: "Диагностика" }));
     const main = screen.getByRole("main");
     await waitFor(() => {
-      expect(within(main).getByText("E2E Диагностика и Аудит")).toBeTruthy();
+      expect(within(main).getByText("E2E-диагностика и аудит")).toBeTruthy();
     });
     fireEvent.click(within(main).getByRole("button", { name: "Запустить E2E проверку" }));
     await waitFor(() => {
@@ -102,7 +102,7 @@ describe("DNSPlane Desktop Frontend", () => {
     fireEvent.click(screen.getByRole("button", { name: "Split-DNS" }));
     const main = screen.getByRole("main");
     await waitFor(() => {
-      expect(within(main).getByText("Split-DNS Маршрутизация")).toBeTruthy();
+      expect(within(main).getByText("Маршрутизация Split-DNS")).toBeTruthy();
     });
 
     const domainInputs = within(main).getAllByPlaceholderText(/gemini\.google\.com/i) as HTMLInputElement[];
@@ -145,7 +145,7 @@ describe("DNSPlane Desktop Frontend", () => {
     fireEvent.click(screen.getByRole("button", { name: "Диагностика" }));
     const main = screen.getByRole("main");
     await waitFor(() => {
-      expect(within(main).getByText("E2E Диагностика и Аудит")).toBeTruthy();
+      expect(within(main).getByText("E2E-диагностика и аудит")).toBeTruthy();
     });
 
     const customInput = within(main).getByPlaceholderText(/Доп\. домены/i) as HTMLInputElement;
@@ -295,7 +295,15 @@ describe("DNSPlane Desktop Frontend", () => {
     await waitFor(() => {
       expect(within(main).getByText("Yandex Browser")).toBeTruthy();
       expect(within(main).getByText("Политика: HKLM")).toBeTruthy();
+      expect(within(main).getAllByText("Настройки браузера").length).toBe(2);
     });
+
+    // Reset button is disabled for browsers with no active Windows policy (Chrome, Edge)
+    const initialResetButtons = within(main).getAllByRole("button", {
+      name: "Сбросить политику",
+    }) as HTMLButtonElement[];
+    expect(initialResetButtons[0].disabled).toBe(true);
+    expect(initialResetButtons[2].disabled).toBe(false);
 
     // Switch browser DoH target to Comss.one DNS and apply to first browser (Chrome)
     const targetSelect = within(main).getByLabelText("DoH для браузера");
@@ -305,6 +313,10 @@ describe("DNSPlane Desktop Frontend", () => {
     fireEvent.click(applyButtons[0]);
     await waitFor(() => {
       expect(within(main).getByText("https://dns.comss.one/dns-query")).toBeTruthy();
+      expect(
+        (within(main).getAllByRole("button", { name: "Сбросить политику" })[0] as HTMLButtonElement)
+          .disabled
+      ).toBe(false);
     });
 
     // Set Chrome to follow Windows OS DNS
@@ -314,11 +326,19 @@ describe("DNSPlane Desktop Frontend", () => {
       expect(within(main).getAllByText("Использует системный DNS").length).toBeGreaterThanOrEqual(1);
     });
 
-    // Reset Yandex Browser HKLM policy -> HKLM badge disappears
-    const resetButtons = within(main).getAllByRole("button", { name: "Сбросить" });
-    fireEvent.click(resetButtons[2]);
+    // Reset both Chrome and Yandex Browser policies -> all Reset buttons disabled, no HKLM badges left
+    const resetButtons = within(main).getAllByRole("button", { name: "Сбросить политику" });
+    fireEvent.click(resetButtons[0]);
+    await waitFor(() => {
+      expect(
+        (within(main).getAllByRole("button", { name: "Сбросить политику" })[0] as HTMLButtonElement)
+          .disabled
+      ).toBe(true);
+    });
+    fireEvent.click(within(main).getAllByRole("button", { name: "Сбросить политику" })[2]);
     await waitFor(() => {
       expect(within(main).queryByText("Политика: HKLM")).toBeNull();
+      expect(within(main).getAllByText("Настройки браузера").length).toBe(3);
     });
   });
 });
