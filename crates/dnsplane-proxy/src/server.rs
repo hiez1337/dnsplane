@@ -521,7 +521,7 @@ async fn handle_dns_packet(state: &SharedState, query: &[u8]) -> Vec<u8> {
             if ips.is_empty() {
                 vec![None]
             } else {
-                ips.into_iter().take(3).map(Some).collect()
+                ips.into_iter().take(4).map(Some).collect()
             }
         } else {
             vec![None]

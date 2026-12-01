@@ -86,7 +86,7 @@ pub fn builtin_catalog() -> ResolverCatalog {
             "MagicDNS",
             "magicdns",
             ResolverCategory::AiAccess,
-            &["109.120.187.249", "217.144.190.216"],
+            &["217.144.190.216", "109.120.187.249"],
             &[],
             "https://dns.magicdns.ru/dns-query",
             Some("dns.magicdns.ru"),
@@ -143,10 +143,10 @@ pub fn builtin_catalog() -> ResolverCatalog {
             "DNS-AI",
             "dns-ai",
             ResolverCategory::AiAccess,
-            &["152.228.98.30"],
+            &["45.15.184.29", "46.29.165.153"],
             &[],
-            "https://dns-ai.ru/dns-query",
-            Some("dns-ai.ru"),
+            "https://dns.dns-ai.ru/dns-query",
+            Some("dns.dns-ai.ru"),
             true,
             true,
             TrustTier::ThirdPartySniProxy,
@@ -357,7 +357,7 @@ pub fn builtin_catalog() -> ResolverCatalog {
             "libredns",
             ResolverCategory::Privacy,
             &["116.202.176.26"],
-            &[],
+            &["2a01:4f8:1c0c:8274::1"],
             "https://doh.libredns.gr/dns-query",
             Some("dot.libredns.gr"),
             false,
@@ -367,7 +367,7 @@ pub fn builtin_catalog() -> ResolverCatalog {
             "Независимый европейский DoH/DoT без логов (Германия)",
             None,
             None,
-            &["privacy", "no-logs", "eu"],
+            &["privacy", "no-logs", "ipv6", "eu"],
         ),
         profile(
             "rethinkdns",
@@ -375,8 +375,12 @@ pub fn builtin_catalog() -> ResolverCatalog {
             "RethinkDNS",
             "rethinkdns",
             ResolverCategory::Privacy,
-            &["104.21.83.62", "172.67.214.246"],
-            &[],
+            &["104.26.14.30", "104.26.15.30", "172.67.70.254"],
+            &[
+                "2606:4700:20::681a:e1e",
+                "2606:4700:20::681a:f1e",
+                "2606:4700:20::ac43:46fe",
+            ],
             "https://sky.rethinkdns.com/dns-query",
             Some("max.rethinkdns.com"),
             false,
@@ -386,7 +390,7 @@ pub fn builtin_catalog() -> ResolverCatalog {
             "Open-source глобальный DoH с DNSSEC и политикой no-logs",
             None,
             None,
-            &["privacy", "no-logs", "open-source"],
+            &["privacy", "no-logs", "ipv6", "open-source"],
         ),
         profile(
             "uncensoreddns",
@@ -398,14 +402,14 @@ pub fn builtin_catalog() -> ResolverCatalog {
             &["2001:67c:28a4::", "2a01:3a0:53:53::"],
             "https://anycast.uncensoreddns.org/dns-query",
             Some("anycast.uncensoreddns.org"),
-            false,
+            true,
             false,
             TrustTier::CleanPublic,
-            "Danish community-run uncensored Anycast DoH/DoT with DNSSEC",
-            "Датский нецензурируемый Anycast DoH/DoT с DNSSEC",
+            "Danish community-run uncensored Anycast DoH/DoT with DNSSEC (HTTP/2)",
+            "Датский нецензурируемый Anycast DoH/DoT с DNSSEC (HTTP/2)",
             None,
             None,
-            &["privacy", "no-logs", "ipv6", "eu"],
+            &["privacy", "no-logs", "ipv6", "eu", "h2"],
         ),
         profile(
             "switch-ch",
@@ -417,14 +421,14 @@ pub fn builtin_catalog() -> ResolverCatalog {
             &["2001:620:0:ff::2", "2001:620:0:ff::3"],
             "https://dns.switch.ch/dns-query",
             Some("dns.switch.ch"),
-            false,
+            true,
             false,
             TrustTier::CleanPublic,
-            "Swiss academic foundation public DNS with strict privacy law & DNSSEC",
-            "Швейцарский академический DNS под строгой юрисдикцией приватности",
+            "Swiss academic foundation public DNS with strict privacy law & DNSSEC (HTTP/2)",
+            "Швейцарский академический DNS под строгой юрисдикцией приватности (HTTP/2)",
             None,
             None,
-            &["privacy", "ipv6", "eu"],
+            &["privacy", "ipv6", "eu", "h2"],
         ),
 
         // ======================== 4. ADBLOCK & SECURITY ========================
@@ -587,9 +591,9 @@ pub fn builtin_catalog() -> ResolverCatalog {
             "libredns",
             ResolverCategory::Adblock,
             &["116.202.176.26"],
-            &[],
+            &["2a01:4f8:1c0c:8274::1"],
             "https://doh.libredns.gr/noads",
-            Some("dot.libredns.gr"),
+            Some("noads.libredns.gr"),
             false,
             false,
             TrustTier::FilteredPublic,
@@ -597,7 +601,7 @@ pub fn builtin_catalog() -> ResolverCatalog {
             "Европейский no-logs DoH с блокировкой рекламы и трекеров",
             None,
             None,
-            &["adblock", "privacy", "eu"],
+            &["adblock", "privacy", "ipv6", "eu"],
         ),
         profile(
             "dnsforge",
@@ -605,8 +609,13 @@ pub fn builtin_catalog() -> ResolverCatalog {
             "DNSForge",
             "dnsforge",
             ResolverCategory::Adblock,
-            &["176.9.93.198", "176.9.1.117"],
-            &["2a01:4f8:151:34aa::198", "2a01:4f8:141:316d::117"],
+            &["49.12.67.122", "91.99.154.175", "176.9.93.198", "176.9.1.117"],
+            &[
+                "2a01:4f8:c013:29d::122",
+                "2a01:4f8:c010:8c35::175",
+                "2a01:4f8:151:34aa::198",
+                "2a01:4f8:141:316d::117",
+            ],
             "https://dnsforge.de/dns-query",
             Some("dnsforge.de"),
             false,
@@ -705,7 +714,7 @@ pub fn builtin_catalog() -> ResolverCatalog {
             "yandex",
             ResolverCategory::Domestic,
             &["77.88.8.1", "77.88.8.8"],
-            &["2a02:6b8::feed:0ff", "2a02:6b8:0:1::feed:0ff"],
+            &["2a02:6b8::feed:ff", "2a02:6b8:0:1::feed:ff"],
             "https://common.dot.dns.yandex.net/dns-query",
             Some("common.dot.dns.yandex.net"),
             true,
@@ -876,12 +885,63 @@ mod tests {
             assert!(seen_ids.insert(r.id.as_str()), "duplicate resolver id: {}", r.id);
             assert!(!r.icon_id.is_empty(), "empty icon_id for {}", r.id);
             assert!(r.doh_url.starts_with("https://"), "invalid doh_url for {}", r.id);
+            let mut seen_v4 = HashSet::new();
             for ip in &r.ipv4 {
+                let parsed: std::net::Ipv4Addr = ip
+                    .parse()
+                    .unwrap_or_else(|e| panic!("invalid IPv4 '{}' in {}: {e}", ip, r.id));
+                assert_eq!(
+                    parsed.to_string(),
+                    *ip,
+                    "non-canonical IPv4 '{}' in {}",
+                    ip,
+                    r.id
+                );
+                assert!(
+                    seen_v4.insert(ip.as_str()),
+                    "duplicate IPv4 '{}' in {}",
+                    ip,
+                    r.id
+                );
                 assert!(
                     !excluded.contains(ip.as_str()),
                     "resolver {} uses excluded IP {}",
                     r.id,
                     ip
+                );
+            }
+            let mut seen_v6 = HashSet::new();
+            for ip6 in &r.ipv6 {
+                let parsed: std::net::Ipv6Addr = ip6
+                    .parse()
+                    .unwrap_or_else(|e| panic!("invalid IPv6 '{}' in {}: {e}", ip6, r.id));
+                assert_eq!(
+                    parsed.to_string(),
+                    *ip6,
+                    "non-canonical IPv6 '{}' in {} (expected '{}')",
+                    ip6,
+                    r.id,
+                    parsed
+                );
+                assert!(
+                    seen_v6.insert(ip6.as_str()),
+                    "duplicate IPv6 '{}' in {}",
+                    ip6,
+                    r.id
+                );
+            }
+            if !r.ipv6.is_empty() {
+                assert!(
+                    r.tags.iter().any(|t| t == "ipv6"),
+                    "resolver {} has IPv6 addresses but lacks 'ipv6' tag",
+                    r.id
+                );
+            }
+            if r.requires_http2 {
+                assert!(
+                    r.tags.iter().any(|t| t == "h2"),
+                    "resolver {} requires HTTP/2 but lacks 'h2' tag",
+                    r.id
                 );
             }
         }
@@ -897,5 +957,16 @@ mod tests {
                 assert!(ids.contains(fb.as_str()), "bad fallback {} in {}", fb, pack.id);
             }
         }
+    }
+
+    #[test]
+    fn json_catalog_matches_builtin_catalog() {
+        let json_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../catalog/resolvers.v1.json");
+        let raw = std::fs::read_to_string(&json_path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", json_path.display()));
+        let parsed: ResolverCatalog =
+            serde_json::from_str(&raw).expect("resolvers.v1.json must deserialize cleanly");
+        assert_eq!(parsed, builtin_catalog());
     }
 }

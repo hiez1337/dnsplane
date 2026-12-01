@@ -34,7 +34,15 @@ const MOCK_CATALOG: ResolverCatalog = {
       provider: "GeoHide",
       iconId: "geohide",
       category: "ai-access",
-      ipv4: ["37.221.93.128", "37.221.93.141"],
+      ipv4: [
+        "37.221.93.128",
+        "37.221.93.141",
+        "5.175.161.3",
+        "31.25.239.132",
+        "143.20.64.192",
+        "5.175.161.40",
+        "45.13.237.213",
+      ],
       ipv6: [],
       dohUrl: "https://dns.geohide.ru/dns-query",
       dotHost: "dns.geohide.ru",
@@ -54,7 +62,7 @@ const MOCK_CATALOG: ResolverCatalog = {
       provider: "MagicDNS",
       iconId: "magicdns",
       category: "ai-access",
-      ipv4: ["109.120.187.249", "217.144.190.216"],
+      ipv4: ["217.144.190.216", "109.120.187.249"],
       ipv6: [],
       dohUrl: "https://dns.magicdns.ru/dns-query",
       dotHost: "dns.magicdns.ru",
@@ -92,7 +100,7 @@ const MOCK_CATALOG: ResolverCatalog = {
       provider: "Comss.one",
       iconId: "comss",
       category: "ai-access",
-      ipv4: ["45.8.146.108", "45.8.146.110"],
+      ipv4: ["45.8.146.108", "45.8.146.110", "91.107.124.176"],
       ipv6: [],
       dohUrl: "https://dns.comss.one/dns-query",
       dotHost: "dns.comss.one",
@@ -237,7 +245,7 @@ const MOCK_CATALOG: ResolverCatalog = {
       iconId: "yandex",
       category: "domestic",
       ipv4: ["77.88.8.1", "77.88.8.8"],
-      ipv6: ["2a02:6b8::feed:0ff", "2a02:6b8:0:1::feed:0ff"],
+      ipv6: ["2a02:6b8::feed:ff", "2a02:6b8:0:1::feed:ff"],
       dohUrl: "https://common.dot.dns.yandex.net/dns-query",
       dotHost: "common.dot.dns.yandex.net",
       requiresHttp2: true,
@@ -460,19 +468,26 @@ export const api = {
     if (isTauriRuntime()) return invoke("run_e2e_probe", { resolverId, domains });
     const prof = MOCK_CATALOG.resolvers.find((r) => r.id === resolverId);
     if (domains && domains.length > 0) {
-      const customResults = domains.map((domain, idx) => ({
-        domain,
-        verdict: "ok" as const,
-        dnsMs: 18 + idx * 3,
-        tlsHttpsMs: 85 + idx * 7,
-        httpStatus: 200,
-        resolvedIpv4: prof?.ipv4.slice(0, 1) ?? ["93.184.216.34"],
-        resolvedIpv6: [],
-        detail: null,
-      }));
+      const customResults = domains.map((domain, idx) => {
+        const ip = prof?.ipv4[0] ?? "93.184.216.34";
+        return {
+          domain,
+          verdict: "ok" as const,
+          dnsMs: 18 + idx * 3,
+          tlsHttpsMs: 85 + idx * 7,
+          httpStatus: 200,
+          resolvedIpv4: [ip],
+          resolvedIpv6: [],
+          dohServerIp: prof?.ipv4[0] ?? null,
+          connectedIp: ip,
+          detail: `TLS valid -> HTTP 200 via ${ip}`,
+        };
+      });
       return {
         resolverId,
         resolverName: prof?.name ?? resolverId,
+        dohUrl: prof?.dohUrl ?? "",
+        dohServerIp: prof?.ipv4[0] ?? null,
         checkedAt: new Date().toISOString(),
         durationMs: 240,
         okCount: customResults.length,
@@ -480,22 +495,25 @@ export const api = {
         domains: customResults,
       };
     }
+    const dohIp = prof?.ipv4[0] ?? "37.221.93.128";
     return {
       resolverId,
       resolverName: prof?.name ?? resolverId,
+      dohUrl: prof?.dohUrl ?? "https://dns.geohide.ru/dns-query",
+      dohServerIp: dohIp,
       checkedAt: new Date().toISOString(),
       durationMs: 680,
       okCount: 7,
       totalCount: 8,
       domains: [
-        { domain: "antigravity.google", verdict: "ok", dnsMs: 24, tlsHttpsMs: 92, httpStatus: 200, resolvedIpv4: ["37.221.93.128"], resolvedIpv6: [], detail: null },
-        { domain: "cloudcode-pa.googleapis.com", verdict: "ok", dnsMs: 28, tlsHttpsMs: 108, httpStatus: 404, resolvedIpv4: ["37.221.93.128"], resolvedIpv6: [], detail: null },
-        { domain: "gemini.google.com", verdict: "ok", dnsMs: 22, tlsHttpsMs: 114, httpStatus: 200, resolvedIpv4: ["37.221.93.128"], resolvedIpv6: [], detail: null },
-        { domain: "aistudio.google.com", verdict: "ok", dnsMs: 25, tlsHttpsMs: 118, httpStatus: 200, resolvedIpv4: ["37.221.93.128"], resolvedIpv6: [], detail: null },
-        { domain: "chatgpt.com", verdict: "ok", dnsMs: 31, tlsHttpsMs: 134, httpStatus: 200, resolvedIpv4: ["104.18.32.47"], resolvedIpv6: [], detail: null },
-        { domain: "api.openai.com", verdict: "ok", dnsMs: 29, tlsHttpsMs: 121, httpStatus: 401, resolvedIpv4: ["172.66.0.243"], resolvedIpv6: [], detail: null },
-        { domain: "claude.ai", verdict: "geo-blocked403", dnsMs: 35, tlsHttpsMs: 141, httpStatus: 403, resolvedIpv4: ["160.79.104.10"], resolvedIpv6: [], detail: "HTTP 403 geo-restriction" },
-        { domain: "github.com", verdict: "ok", dnsMs: 19, tlsHttpsMs: 84, httpStatus: 200, resolvedIpv4: ["140.82.121.4"], resolvedIpv6: [], detail: null },
+        { domain: "antigravity.google", verdict: "ok", dnsMs: 24, tlsHttpsMs: 92, httpStatus: 200, resolvedIpv4: ["37.221.93.128"], resolvedIpv6: [], dohServerIp: dohIp, connectedIp: "37.221.93.128", detail: "TLS valid -> HTTP 200 via 37.221.93.128" },
+        { domain: "cloudcode-pa.googleapis.com", verdict: "ok", dnsMs: 28, tlsHttpsMs: 108, httpStatus: 404, resolvedIpv4: ["37.221.93.128"], resolvedIpv6: [], dohServerIp: dohIp, connectedIp: "37.221.93.128", detail: "TLS valid -> HTTP 404 via 37.221.93.128" },
+        { domain: "gemini.google.com", verdict: "ok", dnsMs: 22, tlsHttpsMs: 114, httpStatus: 200, resolvedIpv4: ["37.221.93.128"], resolvedIpv6: [], dohServerIp: dohIp, connectedIp: "37.221.93.128", detail: "TLS valid -> HTTP 200 via 37.221.93.128" },
+        { domain: "aistudio.google.com", verdict: "ok", dnsMs: 25, tlsHttpsMs: 118, httpStatus: 200, resolvedIpv4: ["37.221.93.128"], resolvedIpv6: [], dohServerIp: dohIp, connectedIp: "37.221.93.128", detail: "TLS valid -> HTTP 200 via 37.221.93.128" },
+        { domain: "chatgpt.com", verdict: "ok", dnsMs: 31, tlsHttpsMs: 134, httpStatus: 200, resolvedIpv4: ["104.18.32.47", "172.64.155.209"], resolvedIpv6: [], dohServerIp: dohIp, connectedIp: "104.18.32.47", detail: "TLS valid -> HTTP 200 via 104.18.32.47" },
+        { domain: "api.openai.com", verdict: "ok", dnsMs: 29, tlsHttpsMs: 121, httpStatus: 401, resolvedIpv4: ["172.66.0.243", "162.159.140.245"], resolvedIpv6: [], dohServerIp: dohIp, connectedIp: "172.66.0.243", detail: "TLS valid -> HTTP 401 via 172.66.0.243" },
+        { domain: "claude.ai", verdict: "geo-blocked403", dnsMs: 35, tlsHttpsMs: 141, httpStatus: 403, resolvedIpv4: ["160.79.104.10"], resolvedIpv6: [], dohServerIp: dohIp, connectedIp: "160.79.104.10", detail: "TLS valid -> HTTP 403 via 160.79.104.10" },
+        { domain: "github.com", verdict: "ok", dnsMs: 19, tlsHttpsMs: 84, httpStatus: 200, resolvedIpv4: ["140.82.121.4"], resolvedIpv6: [], dohServerIp: dohIp, connectedIp: "140.82.121.4", detail: "TLS valid -> HTTP 200 via 140.82.121.4" },
       ],
     };
   },

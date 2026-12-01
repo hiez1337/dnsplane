@@ -158,7 +158,11 @@ pub fn detect_ipv6_leak(adapters: &[AdapterDnsSnapshot], doh_known_v6: &[String]
         for v6 in &a.ipv6_dns {
             let is_loopback = v6 == "::1";
             let has_doh_flag = a.doh_flags.get(v6).copied().unwrap_or(0) > 0;
-            let is_known_doh = doh_known_v6.iter().any(|k| k.eq_ignore_ascii_case(v6));
+            let parsed_v6 = v6.parse::<Ipv6Addr>().ok();
+            let is_known_doh = doh_known_v6.iter().any(|k| {
+                k.eq_ignore_ascii_case(v6)
+                    || parsed_v6.is_some() && k.parse::<Ipv6Addr>().ok() == parsed_v6
+            });
             if !is_loopback && !has_doh_flag && !is_known_doh && !exposed.contains(v6) {
                 exposed.push(v6.clone());
             }
@@ -422,5 +426,26 @@ mod tests {
         let leak = detect_ipv6_leak(&[snap], &[]);
         assert!(leak.has_leak_risk);
         assert_eq!(leak.exposed_ipv6_dns, vec!["2001:db8::53"]);
+    }
+
+    #[test]
+    fn matches_non_canonical_known_ipv6_doh_entries() {
+        let snap = AdapterDnsSnapshot {
+            interface_guid: "{TEST}".to_string(),
+            interface_index: 10,
+            name: "Ethernet".to_string(),
+            description: "Realtek".to_string(),
+            is_vpn: false,
+            ipv4_dhcp: false,
+            ipv4_dns: vec!["77.88.8.1".to_string()],
+            ipv6_enabled: true,
+            ipv6_dhcp: false,
+            ipv6_dns: vec!["2a02:6b8::feed:ff".to_string()],
+            doh_flags: HashMap::new(),
+            doh_templates: None,
+        };
+        let leak = detect_ipv6_leak(&[snap], &["2a02:6b8::feed:0ff".to_string()]);
+        assert!(!leak.has_leak_risk);
+        assert!(leak.exposed_ipv6_dns.is_empty());
     }
 }

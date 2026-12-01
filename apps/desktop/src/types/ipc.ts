@@ -265,12 +265,16 @@ export interface DeepDomainResult {
   httpStatus: number | null;
   resolvedIpv4: string[];
   resolvedIpv6: string[];
+  dohServerIp?: string | null;
+  connectedIp?: string | null;
   detail: string | null;
 }
 
 export interface DeepProbeReport {
   resolverId: string;
   resolverName: string;
+  dohUrl?: string;
+  dohServerIp?: string | null;
   checkedAt: string;
   durationMs: number;
   okCount: number;

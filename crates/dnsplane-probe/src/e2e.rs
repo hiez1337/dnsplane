@@ -87,6 +87,10 @@ pub struct DeepDomainResult {
     pub http_status: Option<u16>,
     pub resolved_ipv4: Vec<String>,
     pub resolved_ipv6: Vec<String>,
+    #[serde(default)]
+    pub doh_server_ip: Option<String>,
+    #[serde(default)]
+    pub connected_ip: Option<String>,
     pub detail: Option<String>,
 }
 
@@ -95,6 +99,10 @@ pub struct DeepDomainResult {
 pub struct DeepProbeReport {
     pub resolver_id: String,
     pub resolver_name: String,
+    #[serde(default)]
+    pub doh_url: String,
+    #[serde(default)]
+    pub doh_server_ip: Option<String>,
     pub checked_at: DateTime<Utc>,
     pub duration_ms: u64,
     pub ok_count: usize,
@@ -146,11 +154,53 @@ pub async fn resolve_candidate_doh_ips(
         if ips.is_empty() {
             vec![None]
         } else {
-            ips.into_iter().take(3).map(Some).collect()
+            ips.into_iter().take(8).map(Some).collect()
         }
     } else {
         vec![None]
     }
+}
+
+/// Queries candidate pinned DoH IPs concurrently, returning the first valid RFC 8484 reply
+/// and aborting remaining in-flight attempts. Keeps multi-IP pools (e.g. GeoHide 7 IPs,
+/// DNSForge 4 IPs) fast without silently truncating candidates beyond the first 3.
+async fn query_doh_candidates(
+    doh_url: &str,
+    wire_query: &[u8],
+    candidate_ips: &[Option<IpAddr>],
+    timeout: Duration,
+) -> anyhow::Result<crate::doh::DohQueryOutcome> {
+    if candidate_ips.is_empty() {
+        anyhow::bail!("no candidate DoH endpoints");
+    }
+    if candidate_ips.len() == 1 {
+        return query_doh_raw(doh_url, wire_query, candidate_ips[0], timeout).await;
+    }
+
+    let mut set = tokio::task::JoinSet::new();
+    for &cand_ip in candidate_ips {
+        let url = doh_url.to_string();
+        let q = wire_query.to_vec();
+        set.spawn(async move { query_doh_raw(&url, &q, cand_ip, timeout).await });
+    }
+
+    let mut last_err: Option<anyhow::Error> = None;
+    while let Some(joined) = set.join_next().await {
+        match joined {
+            Ok(Ok(outcome)) => {
+                set.abort_all();
+                return Ok(outcome);
+            }
+            Ok(Err(e)) => {
+                last_err = Some(e);
+            }
+            Err(e) => {
+                last_err = Some(anyhow::anyhow!(e));
+            }
+        }
+    }
+
+    Err(last_err.unwrap_or_else(|| anyhow::anyhow!("all candidate DoH endpoints failed")))
 }
 
 pub async fn run_availability_matrix(
@@ -225,60 +275,51 @@ async fn probe_single_availability(
         }
     };
 
-    let mut last_err = None;
-    let mut last_ip = None;
-    let per_try_timeout = if candidate_ips.len() > 1 {
-        timeout.min(Duration::from_secs(2))
-    } else {
-        timeout
-    };
-
-    for pinned_ip in candidate_ips {
-        last_ip = pinned_ip;
-        match query_doh_raw(&resolver.doh_url, &wire_q, pinned_ip, per_try_timeout).await {
-            Ok(outcome) => match parse_response(&outcome.wire_response) {
-                Ok(parsed) => {
-                    let ips: Vec<String> = parsed.a_records.iter().map(|ip| ip.to_string()).collect();
-                    let sinkholed = ips.iter().any(|ip| ip == "0.0.0.0" || excluded.contains(ip));
-                    let status = if parsed.rcode == RCODE_NOERROR && !ips.is_empty() && !sinkholed {
-                        ResolverStatus::Online
-                    } else if parsed.rcode == RCODE_NOERROR {
-                        ResolverStatus::Degraded
+    match query_doh_candidates(&resolver.doh_url, &wire_q, &candidate_ips, timeout).await {
+        Ok(outcome) => match parse_response(&outcome.wire_response) {
+            Ok(parsed) => {
+                let ips: Vec<String> = parsed.a_records.iter().map(|ip| ip.to_string()).collect();
+                let sinkholed = ips.iter().any(|ip| ip == "0.0.0.0" || excluded.contains(ip));
+                let status = if parsed.rcode == RCODE_NOERROR && !ips.is_empty() && !sinkholed {
+                    ResolverStatus::Online
+                } else if parsed.rcode == RCODE_NOERROR {
+                    ResolverStatus::Degraded
+                } else {
+                    ResolverStatus::Offline
+                };
+                AvailabilityEntry {
+                    resolver_id: resolver.id.clone(),
+                    status,
+                    latency_ms: Some((outcome.latency_ms * 10.0).round() / 10.0),
+                    http_version: Some(outcome.http_version),
+                    resolved_ips: ips,
+                    bootstrap_ip: outcome.used_ip.map(|i| i.to_string()),
+                    error: if sinkholed {
+                        Some("Sinkholed or excluded IP returned".to_string())
                     } else {
-                        ResolverStatus::Offline
-                    };
-                    return AvailabilityEntry {
-                        resolver_id: resolver.id.clone(),
-                        status,
-                        latency_ms: Some((outcome.latency_ms * 10.0).round() / 10.0),
-                        http_version: Some(outcome.http_version),
-                        resolved_ips: ips,
-                        bootstrap_ip: outcome.used_ip.map(|i| i.to_string()),
-                        error: if sinkholed {
-                            Some("Sinkholed or excluded IP returned".to_string())
-                        } else {
-                            None
-                        },
-                    };
+                        None
+                    },
                 }
-                Err(e) => {
-                    last_err = Some(e.to_string());
-                }
-            },
-            Err(e) => {
-                last_err = Some(e.to_string());
             }
-        }
-    }
-
-    AvailabilityEntry {
-        resolver_id: resolver.id.clone(),
-        status: ResolverStatus::Offline,
-        latency_ms: None,
-        http_version: None,
-        resolved_ips: vec![],
-        bootstrap_ip: last_ip.map(|i| i.to_string()),
-        error: last_err,
+            Err(e) => AvailabilityEntry {
+                resolver_id: resolver.id.clone(),
+                status: ResolverStatus::Offline,
+                latency_ms: None,
+                http_version: None,
+                resolved_ips: vec![],
+                bootstrap_ip: outcome.used_ip.map(|i| i.to_string()),
+                error: Some(e.to_string()),
+            },
+        },
+        Err(e) => AvailabilityEntry {
+            resolver_id: resolver.id.clone(),
+            status: ResolverStatus::Offline,
+            latency_ms: None,
+            http_version: None,
+            resolved_ips: vec![],
+            bootstrap_ip: None,
+            error: Some(e.to_string()),
+        },
     }
 }
 
@@ -361,17 +402,42 @@ pub async fn run_deep_probe(
         domains.to_vec()
     };
 
-    let mut handles = Vec::with_capacity(target_list.len());
-    for dom in target_list {
+    let mut results = Vec::with_capacity(target_list.len());
+    let mut preferred_doh_ip: Option<IpAddr> = None;
+
+    // For multi-IP pools, probe the first domain first so we discover a live DoH node once
+    // and reuse it as the primary candidate for the remaining domains without N×M amplification.
+    let remaining_domains = if candidate_ips.len() > 1 && target_list.len() > 1 {
+        let first_res = probe_domain_e2e(
+            &resolver.doh_url,
+            None,
+            &candidate_ips,
+            &target_list[0],
+            &excluded,
+            timeout,
+        )
+        .await;
+        preferred_doh_ip = first_res
+            .doh_server_ip
+            .as_deref()
+            .and_then(|s| s.parse::<IpAddr>().ok());
+        results.push(first_res);
+        &target_list[1..]
+    } else {
+        &target_list[..]
+    };
+
+    let mut handles = Vec::with_capacity(remaining_domains.len());
+    for dom in remaining_domains {
+        let dom = dom.clone();
         let doh_url = resolver.doh_url.clone();
         let excl = Arc::clone(&excluded);
         let cands = Arc::clone(&candidate_ips);
         handles.push(tokio::spawn(async move {
-            probe_domain_e2e(&doh_url, &cands, &dom, &excl, timeout).await
+            probe_domain_e2e(&doh_url, preferred_doh_ip, &cands, &dom, &excl, timeout).await
         }));
     }
 
-    let mut results = Vec::with_capacity(handles.len());
     for h in handles {
         if let Ok(r) = h.await {
             results.push(r);
@@ -380,10 +446,13 @@ pub async fn run_deep_probe(
 
     let ok_count = results.iter().filter(|d| d.verdict == DomainVerdict::Ok).count();
     let total_count = results.len();
+    let doh_server_ip = results.iter().find_map(|d| d.doh_server_ip.clone());
 
     DeepProbeReport {
         resolver_id: resolver.id.clone(),
         resolver_name: resolver.name.clone(),
+        doh_url: resolver.doh_url.clone(),
+        doh_server_ip,
         checked_at: Utc::now(),
         duration_ms: started.elapsed().as_millis() as u64,
         ok_count,
@@ -424,6 +493,7 @@ fn classify_tls_error_str(is_timeout: bool, err_chain: &str) -> DomainVerdict {
 
 async fn probe_domain_e2e(
     doh_url: &str,
+    preferred_doh_ip: Option<IpAddr>,
     candidate_doh_ips: &[Option<IpAddr>],
     domain: &str,
     excluded: &HashSet<String>,
@@ -440,6 +510,8 @@ async fn probe_domain_e2e(
                 http_status: None,
                 resolved_ipv4: vec![],
                 resolved_ipv6: vec![],
+                doh_server_ip: None,
+                connected_ip: None,
                 detail: Some(e.to_string()),
             };
         }
@@ -447,27 +519,32 @@ async fn probe_domain_e2e(
     let q_aaaa = build_query(0x2222, domain, QTYPE_AAAA).ok();
 
     let per_try_timeout = if candidate_doh_ips.len() > 1 {
-        timeout.min(Duration::from_secs(2))
+        timeout.min(Duration::from_secs(3))
     } else {
         timeout
     };
 
-    let mut a_res: Option<Result<crate::doh::DohQueryOutcome, anyhow::Error>> = None;
-    let mut used_doh_ip: Option<IpAddr> = None;
-    for &cand_ip in candidate_doh_ips {
-        match query_doh_raw(doh_url, &q_a, cand_ip, per_try_timeout).await {
-            Ok(outcome) => {
-                used_doh_ip = outcome.used_ip;
-                a_res = Some(Ok(outcome));
-                break;
-            }
-            Err(e) => {
-                a_res = Some(Err(e));
+    let a_res = if let Some(pref) = preferred_doh_ip {
+        match query_doh_raw(doh_url, &q_a, Some(pref), per_try_timeout).await {
+            Ok(outcome) => Ok(outcome),
+            Err(first_err) => {
+                let others: Vec<Option<IpAddr>> = candidate_doh_ips
+                    .iter()
+                    .copied()
+                    .filter(|c| *c != Some(pref))
+                    .collect();
+                if others.is_empty() {
+                    Err(first_err)
+                } else {
+                    query_doh_candidates(doh_url, &q_a, &others, per_try_timeout).await
+                }
             }
         }
-    }
+    } else {
+        query_doh_candidates(doh_url, &q_a, candidate_doh_ips, per_try_timeout).await
+    };
 
-    let a_res = a_res.unwrap_or_else(|| Err(anyhow::anyhow!("no candidate DoH endpoints")));
+    let used_doh_ip: Option<IpAddr> = a_res.as_ref().ok().and_then(|o| o.used_ip);
     let aaaa_ips: Vec<String> = match (a_res.is_ok(), q_aaaa) {
         (true, Some(qa)) => match query_doh_raw(doh_url, &qa, used_doh_ip, per_try_timeout).await {
             Ok(o) => parse_response(&o.wire_response)
@@ -477,6 +554,8 @@ async fn probe_domain_e2e(
         },
         _ => vec![],
     };
+
+    let used_doh_ip_str = used_doh_ip.map(|ip| ip.to_string());
 
     let (dns_ms, ipv4s) = match a_res {
         Ok(out) => match parse_response(&out.wire_response) {
@@ -493,6 +572,8 @@ async fn probe_domain_e2e(
                     http_status: None,
                     resolved_ipv4: vec![],
                     resolved_ipv6: aaaa_ips,
+                    doh_server_ip: used_doh_ip_str,
+                    connected_ip: None,
                     detail: Some(format!("RCODE={} with 0 A records", parsed.rcode)),
                 };
             }
@@ -505,6 +586,8 @@ async fn probe_domain_e2e(
                     http_status: None,
                     resolved_ipv4: vec![],
                     resolved_ipv6: aaaa_ips,
+                    doh_server_ip: used_doh_ip_str,
+                    connected_ip: None,
                     detail: Some(e.to_string()),
                 };
             }
@@ -518,6 +601,8 @@ async fn probe_domain_e2e(
                 http_status: None,
                 resolved_ipv4: vec![],
                 resolved_ipv6: aaaa_ips,
+                doh_server_ip: used_doh_ip_str,
+                connected_ip: None,
                 detail: Some(e.to_string()),
             };
         }
@@ -536,6 +621,8 @@ async fn probe_domain_e2e(
             http_status: None,
             resolved_ipv4: ipv4_strings,
             resolved_ipv6: aaaa_ips,
+            doh_server_ip: used_doh_ip_str,
+            connected_ip: None,
             detail: Some("Sinkhole or excluded IP returned".to_string()),
         };
     }
@@ -543,7 +630,9 @@ async fn probe_domain_e2e(
     // Try direct-IP strict WebPKI TLS + HTTPS HEAD across up to 2 returned IPv4s.
     let mut last_err = String::new();
     let mut last_is_timeout = false;
+    let mut last_target_ip: Option<String> = None;
     for target_ip in ipv4s.iter().take(2) {
+        last_target_ip = Some(target_ip.to_string());
         let client = match reqwest::Client::builder()
             .resolve(domain, SocketAddr::new(IpAddr::V4(*target_ip), 443))
             .connect_timeout(timeout.min(Duration::from_secs(3)))
@@ -579,6 +668,8 @@ async fn probe_domain_e2e(
                     http_status: Some(code),
                     resolved_ipv4: ipv4_strings,
                     resolved_ipv6: aaaa_ips,
+                    doh_server_ip: used_doh_ip_str,
+                    connected_ip: Some(target_ip.to_string()),
                     detail: Some(format!("TLS valid -> HTTP {code} via {target_ip}")),
                 };
             }
@@ -599,6 +690,8 @@ async fn probe_domain_e2e(
         http_status: None,
         resolved_ipv4: ipv4_strings,
         resolved_ipv6: aaaa_ips,
+        doh_server_ip: used_doh_ip_str,
+        connected_ip: last_target_ip,
         detail: Some(last_err),
     }
 }
@@ -700,5 +793,123 @@ mod tests {
             classify_tls_error_str(false, "connection reset by peer"),
             DomainVerdict::TlsReset
         );
+    }
+
+    #[test]
+    fn deep_probe_report_deserializes_with_optional_trace_fields_omitted() {
+        let legacy_json = r#"{
+            "resolverId": "cloudflare",
+            "resolverName": "Cloudflare 1.1.1.1",
+            "checkedAt": "2026-12-01T12:00:00Z",
+            "durationMs": 200,
+            "okCount": 1,
+            "totalCount": 1,
+            "domains": [{
+                "domain": "github.com",
+                "verdict": "ok",
+                "dnsMs": 12.0,
+                "tlsHttpsMs": 45.0,
+                "httpStatus": 200,
+                "resolvedIpv4": ["140.82.121.4"],
+                "resolvedIpv6": [],
+                "detail": "TLS valid -> HTTP 200 via 140.82.121.4"
+            }]
+        }"#;
+        let parsed: DeepProbeReport = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(parsed.doh_url, "");
+        assert_eq!(parsed.doh_server_ip, None);
+        assert_eq!(parsed.domains[0].doh_server_ip, None);
+        assert_eq!(parsed.domains[0].connected_ip, None);
+    }
+
+    #[tokio::test]
+    async fn resolve_candidate_doh_ips_preserves_full_multi_ip_pools() {
+        let mut prof = dnsplane_core::catalog::builtin_catalog()
+            .resolvers
+            .into_iter()
+            .find(|r| r.id == "geohide")
+            .unwrap();
+        prof.dynamic_bootstrap = false;
+        let bs = BootstrapResolver::new();
+        let cands = resolve_candidate_doh_ips(&prof, &bs).await;
+        assert_eq!(cands.len(), 7, "all 7 GeoHide IPv4s must be preserved");
+
+        let dnsforge = dnsplane_core::catalog::builtin_catalog()
+            .resolvers
+            .into_iter()
+            .find(|r| r.id == "dnsforge")
+            .unwrap();
+        let df_cands = resolve_candidate_doh_ips(&dnsforge, &bs).await;
+        assert_eq!(df_cands.len(), 4, "all 4 DNSForge IPv4s must be preserved");
+    }
+
+    #[tokio::test]
+    async fn query_doh_candidates_finds_live_ip_past_first_three_dead_candidates() {
+        use dnsplane_core::wire::synthesize_empty_reply;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req = &buf[..n];
+            let body_start = req.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            let q = &req[body_start..];
+            let reply = synthesize_empty_reply(q, RCODE_NOERROR).unwrap();
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/dns-message\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                reply.len()
+            );
+            sock.write_all(header.as_bytes()).await.unwrap();
+            sock.write_all(&reply).await.unwrap();
+        });
+
+        let q = build_query(0x4321, "example.com", QTYPE_A).unwrap();
+        let url = format!("http://doh.local:{port}/dns-query");
+        // First 3 IPs are dead loopback addresses on unused/refused routes; 4th is the live mock.
+        let candidates = vec![
+            Some(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2))),
+            Some(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 3))),
+            Some(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 4))),
+            Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        ];
+        let outcome = query_doh_candidates(&url, &q, &candidates, Duration::from_secs(2))
+            .await
+            .unwrap();
+        assert_eq!(outcome.used_ip, Some(IpAddr::V4(Ipv4Addr::LOCALHOST)));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn run_deep_probe_omits_doh_server_ip_when_all_doh_attempts_fail() {
+        let prof = ResolverProfile {
+            id: "dead-doh".to_string(),
+            name: "Dead DoH".to_string(),
+            provider: "Test".to_string(),
+            icon_id: "custom".to_string(),
+            category: ResolverCategory::Custom,
+            ipv4: vec!["127.0.0.1".to_string()],
+            ipv6: vec![],
+            doh_url: "http://127.0.0.1:1/dns-query".to_string(),
+            dot_host: None,
+            requires_http2: false,
+            dynamic_bootstrap: false,
+            trust_tier: TrustTier::CleanPublic,
+            summary_en: String::new(),
+            summary_ru: String::new(),
+            trust_note_en: None,
+            trust_note_ru: None,
+            tags: vec![],
+            builtin: false,
+        };
+        let report = run_deep_probe(&prof, &["example.com".to_string()], 2).await;
+        assert_eq!(report.ok_count, 0);
+        assert_eq!(report.total_count, 1);
+        assert_eq!(report.doh_server_ip, None);
+        assert_eq!(report.domains[0].verdict, DomainVerdict::DnsFailed);
+        assert_eq!(report.domains[0].doh_server_ip, None);
     }
 }

@@ -295,12 +295,13 @@ export const ResolversView: React.FC<ResolversViewProps> = ({
                       {r.ipv6.length > 0 && (
                         <span
                           className="dp-badge mono text-[10px]"
+                          title={r.ipv6.join(", ")}
                           style={{
                             backgroundColor: "var(--surface-elevated)",
                             color: "var(--text-secondary)",
                           }}
                         >
-                          IPv6
+                          IPv6{r.ipv6.length > 2 ? ` (${r.ipv6.length})` : ""}
                         </span>
                       )}
                       {r.dynamicBootstrap && (

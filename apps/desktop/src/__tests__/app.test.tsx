@@ -157,4 +157,130 @@ describe("DNSPlane Desktop Frontend", () => {
       expect(within(main).getByText("api.github.com")).toBeTruthy();
     });
   });
+
+  it("renders visual 4-stage E2E pipeline, detail traces, verdict guide, and localized captive portal status", async () => {
+    render(<App />);
+    await screen.findByText("Сетевой статус");
+
+    fireEvent.click(screen.getByRole("button", { name: "Диагностика" }));
+    const main = screen.getByRole("main");
+
+    // 4-stage visual explainer & no-OS-change badge visible before running probe
+    expect(within(main).getByText("Не меняет DNS Windows")).toBeTruthy();
+    expect(within(main).getByText("1. Прямой DoH")).toBeTruthy();
+    expect(within(main).getByText("4. HTTPS HEAD /")).toBeTruthy();
+
+    // Run E2E probe and check per-domain detail trace, API 404 hint, DoH node badge, and verdict guide
+    fireEvent.click(within(main).getByRole("button", { name: "Запустить E2E проверку" }));
+    await waitFor(() => {
+      expect(within(main).getByText("TLS valid -> HTTP 404 via 37.221.93.128")).toBeTruthy();
+      expect(within(main).getByText("Расшифровка вердиктов")).toBeTruthy();
+      expect(within(main).getByText("узел 37.221.93.128")).toBeTruthy();
+      expect(within(main).getAllByText("TLS валиден · ответ корня API").length).toBeGreaterThanOrEqual(2);
+    });
+
+    // Run captive portal check and confirm localized Russian status label
+    fireEvent.click(within(main).getByRole("button", { name: "Проверить Captive Portal" }));
+    await waitFor(() => {
+      expect(within(main).getByText("Прямой интернет (NCSI OK)")).toBeTruthy();
+    });
+  });
+
+  it("expands and collapses multi-IP resolver pools in ResolversView", async () => {
+    render(<App />);
+    await screen.findByText("Сетевой статус");
+
+    fireEvent.click(screen.getByRole("button", { name: "Резолверы" }));
+    const main = screen.getByRole("main");
+    await within(main).findByText("GeoHide AI DNS");
+
+    const expandGeohide = within(main).getByRole("button", { name: "+5 IP" });
+    expect(within(main).queryByText(/45\.13\.237\.213/)).toBeNull();
+    fireEvent.click(expandGeohide);
+    expect(within(main).getByText(/45\.13\.237\.213/)).toBeTruthy();
+
+    const expandComss = within(main).getByRole("button", { name: "+1 IP" });
+    expect(within(main).queryByText(/91\.107\.124\.176/)).toBeNull();
+    fireEvent.click(expandComss);
+    expect(within(main).getByText(/91\.107\.124\.176/)).toBeTruthy();
+  });
+
+  it("shows timeout/error summary badges, per-stage counters, DoH-unreachable badge, and deduplicates custom domains", async () => {
+    const spy = vi.spyOn(api, "runE2eProbe").mockResolvedValueOnce({
+      resolverId: "geohide",
+      resolverName: "GeoHide AI DNS",
+      dohUrl: "https://dns.geohide.ru/dns-query",
+      dohServerIp: null,
+      checkedAt: "2026-12-01T12:30:00Z",
+      durationMs: 3100,
+      okCount: 0,
+      totalCount: 3,
+      domains: [
+        {
+          domain: "a.example",
+          verdict: "timeout",
+          dnsMs: 22,
+          tlsHttpsMs: null,
+          httpStatus: null,
+          resolvedIpv4: ["203.0.113.1", "203.0.113.2", "203.0.113.3"],
+          resolvedIpv6: ["2001:db8::1"],
+          dohServerIp: null,
+          connectedIp: "203.0.113.1",
+          detail: "operation timed out",
+        },
+        {
+          domain: "b.example",
+          verdict: "sinkholed",
+          dnsMs: 14,
+          tlsHttpsMs: null,
+          httpStatus: null,
+          resolvedIpv4: ["0.0.0.0"],
+          resolvedIpv6: [],
+          dohServerIp: null,
+          connectedIp: null,
+          detail: "Sinkhole or excluded IP returned",
+        },
+        {
+          domain: "c.example",
+          verdict: "dns-failed",
+          dnsMs: null,
+          tlsHttpsMs: null,
+          httpStatus: null,
+          resolvedIpv4: [],
+          resolvedIpv6: [],
+          dohServerIp: null,
+          connectedIp: null,
+          detail: "DoH request failed",
+        },
+      ],
+    });
+
+    render(<App />);
+    await screen.findByText("Сетевой статус");
+
+    fireEvent.click(screen.getByRole("button", { name: "Диагностика" }));
+    const main = screen.getByRole("main");
+
+    // Duplicate custom domains should deduplicate case-insensitively
+    const customInput = within(main).getByPlaceholderText(/Доп\. домены/i);
+    fireEvent.change(customInput, { target: { value: "a.example, A.EXAMPLE, b.example, c.example" } });
+    fireEvent.click(within(main).getByRole("button", { name: "Запустить E2E проверку" }));
+
+    await waitFor(() => {
+      expect(spy).toHaveBeenCalledWith("geohide", ["a.example", "b.example", "c.example"]);
+      expect(within(main).getByText("1 таймаут")).toBeTruthy();
+      expect(within(main).getByText("2 ошибки")).toBeTruthy();
+      // Should NOT fabricate a "узел ..." badge when dohServerIp is null
+      expect(within(main).queryByText(/^узел /)).toBeNull();
+      // Per-stage counters in explainer cards: DNS passed on 2/3, IP passed on 1/3, TLS/HTTP 0/3
+      expect(within(main).getByText("2/3")).toBeTruthy();
+      expect(within(main).getByText("1/3")).toBeTruthy();
+    });
+
+    // Expand multi-IP row answer (+1 IP)
+    const expandRow = within(main).getByRole("button", { name: "+1 IP" });
+    expect(within(main).queryByText("203.0.113.3")).toBeNull();
+    fireEvent.click(expandRow);
+    expect(within(main).getByText("203.0.113.3")).toBeTruthy();
+  });
 });

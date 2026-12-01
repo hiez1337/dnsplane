@@ -119,17 +119,31 @@ export interface Messages {
     title: string;
     subtitle: string;
     runDeepProbe: string;
+    probing: string;
     runBrowserAudit: string;
     runCaptiveCheck: string;
     selectResolver: string;
     e2eTitle: string;
     browserTitle: string;
     captiveTitle: string;
+    noOsChangeBadge: string;
+    howItWorksTitle: string;
+    step1Title: string;
+    step1Desc: string;
+    step2Title: string;
+    step2Desc: string;
+    step3Title: string;
+    step3Desc: string;
+    step4Title: string;
+    step4Desc: string;
+    targetDomainsLabel: string;
+    dohEndpointLabel: string;
+    probingHint: string;
     colDomain: string;
+    colPipeline: string;
     colVerdict: string;
     colDnsMs: string;
     colTlsMs: string;
-    colHttp: string;
     colIps: string;
     bypassesDns: string;
     followsOs: string;
@@ -137,6 +151,24 @@ export interface Messages {
     extraDomainsPlaceholder: string;
     e2eEmptyHint: string;
     captiveEmptyHint: string;
+    captiveDetected: string;
+    captiveDirect: string;
+    captiveOffline: string;
+    legendTitle: string;
+    legendOk: string;
+    legendGeoBlocked: string;
+    legendSinkholed: string;
+    legendTlsReset: string;
+    legendCertMismatch: string;
+    legendTimeout: string;
+    legendDnsFailed: string;
+    httpApiOkHint: string;
+    summaryGeoBlocked: string;
+    summaryTimeout: string;
+    summaryFailed: string;
+    viaNode: string;
+    dohNoAnswer: string;
+    testedIpHint: string;
   };
   nrptBackups: {
     title: string;
@@ -315,24 +347,56 @@ export const MESSAGES: Record<Language, Messages> = {
       title: "E2E Диагностика и Аудит",
       subtitle: "Проверка полного пути DoH → IP → TLS SNI → HTTP-статус, аудит браузерного Secure DNS и Captive Portal.",
       runDeepProbe: "Запустить E2E проверку",
+      probing: "Проверка...",
       runBrowserAudit: "Аудит браузеров",
       runCaptiveCheck: "Проверить Captive Portal",
       selectResolver: "Резолвер для проверки",
       e2eTitle: "Проверка доступности AI и Dev доменов",
       browserTitle: "Браузерный Secure DNS (обход системного DNS)",
       captiveTitle: "Проверка портала авторизации (Wi-Fi / Отель)",
+      noOsChangeBadge: "Не меняет DNS Windows",
+      howItWorksTitle: "Как проходит проверка (4 этапа на каждый домен)",
+      step1Title: "1. Прямой DoH",
+      step1Desc: "Запрос A/AAAA напрямую на HTTPS-сервер выбранного резолвера в обход системного DNS.",
+      step2Title: "2. Фильтр заглушек",
+      step2Desc: "Проверка, что ответ не содержит 0.0.0.0, 127.x или известные sinkhole-адреса.",
+      step3Title: "3. TLS + SNI (WebPKI)",
+      step3Desc: "Прямое подключение к полученному IP:443 с проверкой подлинного сертификата и SNI.",
+      step4Title: "4. HTTPS HEAD /",
+      step4Desc: "Любой ответ (вкл. 401/404 на API) = маршрут открыт; 403 на AI-вебе = гео-блок.",
+      targetDomainsLabel: "Проверяемые домены",
+      dohEndpointLabel: "DoH-сервер",
+      probingHint: "Отправляем прямые DoH-запросы и проверяем TLS/HTTPS соединение...",
       colDomain: "Домен",
+      colPipeline: "Этапы (DNS → IP → TLS → HTTP)",
       colVerdict: "Вердикт",
       colDnsMs: "DNS",
       colTlsMs: "TLS+HTTP",
-      colHttp: "Код",
       colIps: "Ответные IP",
       bypassesDns: "Обходит системный DNS",
       followsOs: "Использует системный DNS",
       noBrowsers: "Профили поддерживаемых браузеров не найдены.",
       extraDomainsPlaceholder: "Доп. домены через запятую...",
-      e2eEmptyHint: "Выберите резолвер и нажмите «Запустить E2E проверку», чтобы проверить путь DoH → IP → TLS SNI → HTTP.",
+      e2eEmptyHint: "Выберите резолвер и нажмите «Запустить E2E проверку», чтобы проверить путь DoH → IP → TLS SNI → HTTP без изменения настроек Windows.",
       captiveEmptyHint: "Проверяет Microsoft NCSI connecttest.txt для обнаружения порталов авторизации Wi-Fi в отелях и аэропортах.",
+      captiveDetected: "Обнаружен Captive Portal",
+      captiveDirect: "Прямой интернет (NCSI OK)",
+      captiveOffline: "Нет сети / Заблокировано",
+      legendTitle: "Расшифровка вердиктов",
+      legendOk: "OK — DNS, подлинный TLS и HTTPS-ответ получены (401/404 на API-корне — это норма).",
+      legendGeoBlocked: "geo-blocked (403) — TLS прошёл, но сам сервис вернул HTTP 403 по региону.",
+      legendSinkholed: "sinkholed — резолвер вернул заглушку (0.0.0.0 или заблокированный IP).",
+      legendTlsReset: "TLS reset — соединение сброшено на этапе TLS (часто DPI/ТСПУ или недоступный релей).",
+      legendCertMismatch: "cert mismatch — сертификат не соответствует домену или не доверен.",
+      legendTimeout: "timeout — сервер не ответил за отведённый лимит времени.",
+      legendDnsFailed: "DNS failed — DoH-резолвер не ответил или вернул пустой ответ (NXDOMAIN/SERVFAIL).",
+      httpApiOkHint: "TLS валиден · ответ корня API",
+      summaryGeoBlocked: "гео-блок",
+      summaryTimeout: "таймаут",
+      summaryFailed: "ошибки",
+      viaNode: "узел",
+      dohNoAnswer: "DoH не ответил",
+      testedIpHint: "Проверен TLS на этом IP",
     },
     nrptBackups: {
       title: "NRPT Политики и Резервные копии",
@@ -521,24 +585,56 @@ export const MESSAGES: Record<Language, Messages> = {
       title: "E2E Diagnostics & Audit",
       subtitle: "End-to-end DoH → IP → TLS SNI → HTTP check, Browser Secure DNS audit, and Captive Portal detector.",
       runDeepProbe: "Run E2E Probe",
+      probing: "Probing...",
       runBrowserAudit: "Audit Browsers",
       runCaptiveCheck: "Check Captive Portal",
       selectResolver: "Target Resolver",
       e2eTitle: "AI & Dev End-to-End Reachability",
       browserTitle: "Browser Secure DNS Audit (System DNS Bypass Check)",
       captiveTitle: "Captive Portal Detection",
+      noOsChangeBadge: "Does not change Windows DNS",
+      howItWorksTitle: "How the check works (4 stages per domain)",
+      step1Title: "1. Direct DoH",
+      step1Desc: "Sends A/AAAA query directly to the chosen resolver's HTTPS endpoint, bypassing OS DNS.",
+      step2Title: "2. Sinkhole Filter",
+      step2Desc: "Rejects 0.0.0.0, loopback, or known sinkhole/blocked IP answers.",
+      step3Title: "3. TLS + SNI (WebPKI)",
+      step3Desc: "Connects directly to the resolved IP:443 with real SNI & strict certificate validation.",
+      step4Title: "4. HTTPS HEAD /",
+      step4Desc: "Any valid HTTPS reply (incl. 401/404 on API roots) = reachable; 403 on AI web = geo-blocked.",
+      targetDomainsLabel: "Target domains",
+      dohEndpointLabel: "DoH endpoint",
+      probingHint: "Sending direct DoH queries and verifying TLS/HTTPS reachability...",
       colDomain: "Domain",
+      colPipeline: "Stages (DNS → IP → TLS → HTTP)",
       colVerdict: "Verdict",
       colDnsMs: "DNS",
       colTlsMs: "TLS+HTTP",
-      colHttp: "HTTP",
       colIps: "Resolved IPs",
       bypassesDns: "Bypasses OS DNS",
       followsOs: "Follows OS DNS",
       noBrowsers: "No supported browser profiles detected.",
       extraDomainsPlaceholder: "Optional extra domains...",
-      e2eEmptyHint: "Select a resolver and run E2E Probe to test DoH → IP → TLS SNI → HTTP reachability.",
+      e2eEmptyHint: "Select a resolver and run E2E Probe to test DoH → IP → TLS SNI → HTTP reachability without changing Windows DNS.",
       captiveEmptyHint: "Tests Microsoft NCSI connecttest.txt to detect hotel/airport Wi-Fi login portals.",
+      captiveDetected: "Captive Portal Detected",
+      captiveDirect: "Direct Internet (NCSI OK)",
+      captiveOffline: "Offline / Blocked",
+      legendTitle: "Verdict guide",
+      legendOk: "OK — DNS resolved, strict TLS verified, and HTTPS responded (401/404 on API roots is expected).",
+      legendGeoBlocked: "geo-blocked (403) — TLS succeeded, but the remote AI service rejected the region with HTTP 403.",
+      legendSinkholed: "sinkholed — resolver returned a null-route (0.0.0.0) or blocked IP.",
+      legendTlsReset: "TLS reset — connection was reset during TLS handshake (DPI/ISP interference or dead relay).",
+      legendCertMismatch: "cert mismatch — TLS certificate does not match the hostname or is untrusted.",
+      legendTimeout: "timeout — target IP did not respond before the timeout.",
+      legendDnsFailed: "DNS failed — DoH resolver failed to answer or returned no A records.",
+      httpApiOkHint: "TLS valid · API root status",
+      summaryGeoBlocked: "geo-blocked",
+      summaryTimeout: "timeout",
+      summaryFailed: "failed",
+      viaNode: "via",
+      dohNoAnswer: "DoH unreachable",
+      testedIpHint: "TLS verified on this IP",
     },
     nrptBackups: {
       title: "NRPT Policies & Backups",

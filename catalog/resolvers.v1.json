@@ -44,8 +44,8 @@
       "iconId": "magicdns",
       "category": "ai-access",
       "ipv4": [
-        "109.120.187.249",
-        "217.144.190.216"
+        "217.144.190.216",
+        "109.120.187.249"
       ],
       "ipv6": [],
       "dohUrl": "https://dns.magicdns.ru/dns-query",
@@ -136,11 +136,12 @@
       "iconId": "dns-ai",
       "category": "ai-access",
       "ipv4": [
-        "152.228.98.30"
+        "45.15.184.29",
+        "46.29.165.153"
       ],
       "ipv6": [],
-      "dohUrl": "https://dns-ai.ru/dns-query",
-      "dotHost": "dns-ai.ru",
+      "dohUrl": "https://dns.dns-ai.ru/dns-query",
+      "dotHost": "dns.dns-ai.ru",
       "requiresHttp2": true,
       "dynamicBootstrap": true,
       "trustTier": "third-party-sni-proxy",
@@ -473,7 +474,9 @@
       "ipv4": [
         "116.202.176.26"
       ],
-      "ipv6": [],
+      "ipv6": [
+        "2a01:4f8:1c0c:8274::1"
+      ],
       "dohUrl": "https://doh.libredns.gr/dns-query",
       "dotHost": "dot.libredns.gr",
       "requiresHttp2": false,
@@ -486,6 +489,7 @@
       "tags": [
         "privacy",
         "no-logs",
+        "ipv6",
         "eu"
       ],
       "builtin": true
@@ -497,10 +501,15 @@
       "iconId": "rethinkdns",
       "category": "privacy",
       "ipv4": [
-        "104.21.83.62",
-        "172.67.214.246"
+        "104.26.14.30",
+        "104.26.15.30",
+        "172.67.70.254"
       ],
-      "ipv6": [],
+      "ipv6": [
+        "2606:4700:20::681a:e1e",
+        "2606:4700:20::681a:f1e",
+        "2606:4700:20::ac43:46fe"
+      ],
       "dohUrl": "https://sky.rethinkdns.com/dns-query",
       "dotHost": "max.rethinkdns.com",
       "requiresHttp2": false,
@@ -513,6 +522,7 @@
       "tags": [
         "privacy",
         "no-logs",
+        "ipv6",
         "open-source"
       ],
       "builtin": true
@@ -533,18 +543,19 @@
       ],
       "dohUrl": "https://anycast.uncensoreddns.org/dns-query",
       "dotHost": "anycast.uncensoreddns.org",
-      "requiresHttp2": false,
+      "requiresHttp2": true,
       "dynamicBootstrap": false,
       "trustTier": "clean-public",
-      "summaryEn": "Danish community-run uncensored Anycast DoH/DoT with DNSSEC",
-      "summaryRu": "Датский нецензурируемый Anycast DoH/DoT с DNSSEC",
+      "summaryEn": "Danish community-run uncensored Anycast DoH/DoT with DNSSEC (HTTP/2)",
+      "summaryRu": "Датский нецензурируемый Anycast DoH/DoT с DNSSEC (HTTP/2)",
       "trustNoteEn": null,
       "trustNoteRu": null,
       "tags": [
         "privacy",
         "no-logs",
         "ipv6",
-        "eu"
+        "eu",
+        "h2"
       ],
       "builtin": true
     },
@@ -564,17 +575,18 @@
       ],
       "dohUrl": "https://dns.switch.ch/dns-query",
       "dotHost": "dns.switch.ch",
-      "requiresHttp2": false,
+      "requiresHttp2": true,
       "dynamicBootstrap": false,
       "trustTier": "clean-public",
-      "summaryEn": "Swiss academic foundation public DNS with strict privacy law & DNSSEC",
-      "summaryRu": "Швейцарский академический DNS под строгой юрисдикцией приватности",
+      "summaryEn": "Swiss academic foundation public DNS with strict privacy law & DNSSEC (HTTP/2)",
+      "summaryRu": "Швейцарский академический DNS под строгой юрисдикцией приватности (HTTP/2)",
       "trustNoteEn": null,
       "trustNoteRu": null,
       "tags": [
         "privacy",
         "ipv6",
-        "eu"
+        "eu",
+        "h2"
       ],
       "builtin": true
     },
@@ -827,9 +839,11 @@
       "ipv4": [
         "116.202.176.26"
       ],
-      "ipv6": [],
+      "ipv6": [
+        "2a01:4f8:1c0c:8274::1"
+      ],
       "dohUrl": "https://doh.libredns.gr/noads",
-      "dotHost": "dot.libredns.gr",
+      "dotHost": "noads.libredns.gr",
       "requiresHttp2": false,
       "dynamicBootstrap": false,
       "trustTier": "filtered-public",
@@ -840,6 +854,7 @@
       "tags": [
         "adblock",
         "privacy",
+        "ipv6",
         "eu"
       ],
       "builtin": true
@@ -851,10 +866,14 @@
       "iconId": "dnsforge",
       "category": "adblock",
       "ipv4": [
+        "49.12.67.122",
+        "91.99.154.175",
         "176.9.93.198",
         "176.9.1.117"
       ],
       "ipv6": [
+        "2a01:4f8:c013:29d::122",
+        "2a01:4f8:c010:8c35::175",
         "2a01:4f8:151:34aa::198",
         "2a01:4f8:141:316d::117"
       ],
@@ -1007,8 +1026,8 @@
         "77.88.8.8"
       ],
       "ipv6": [
-        "2a02:6b8::feed:0ff",
-        "2a02:6b8:0:1::feed:0ff"
+        "2a02:6b8::feed:ff",
+        "2a02:6b8:0:1::feed:ff"
       ],
       "dohUrl": "https://common.dot.dns.yandex.net/dns-query",
       "dotHost": "common.dot.dns.yandex.net",
