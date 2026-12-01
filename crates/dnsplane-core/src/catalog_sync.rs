@@ -31,6 +31,11 @@ pub fn validate_remote_catalog(catalog: &ResolverCatalog) -> Result<()> {
     Ok(())
 }
 
+pub fn decode_remote_catalog_json(raw: &str) -> Result<ResolverCatalog> {
+    let clean = raw.trim_start_matches('\u{feff}').trim();
+    serde_json::from_str::<ResolverCatalog>(clean).context("failed to decode remote catalog JSON")
+}
+
 pub async fn sync_catalog_from_url(store: &ConfigStore, url: &str) -> Result<ResolverCatalog> {
     let parsed = Url::parse(url).context("invalid catalog URL")?;
     if parsed.scheme() != "https" {
@@ -40,16 +45,18 @@ pub async fn sync_catalog_from_url(store: &ConfigStore, url: &str) -> Result<Res
         .timeout(Duration::from_secs(10))
         .user_agent("DNSPlane/1.0")
         .build()?;
-    let catalog: ResolverCatalog = client
+    let body = client
         .get(parsed)
         .send()
         .await
         .context("failed to fetch remote catalog")?
         .error_for_status()
         .context("remote catalog returned non-200 status")?
-        .json()
+        .text()
         .await
-        .context("failed to decode remote catalog JSON")?;
+        .context("failed to read remote catalog body")?;
+
+    let catalog = decode_remote_catalog_json(&body)?;
 
     validate_remote_catalog(&catalog)?;
     store.save_cached_catalog(&catalog)?;
@@ -72,5 +79,13 @@ mod tests {
         let mut cat = builtin_catalog();
         cat.resolvers[0].doh_url = "http://insecure.example/dns-query".to_string();
         assert!(validate_remote_catalog(&cat).is_err());
+    }
+
+    #[test]
+    fn decodes_remote_catalog_with_utf8_bom() {
+        let cat = builtin_catalog();
+        let with_bom = format!("\u{feff}{}", serde_json::to_string(&cat).unwrap());
+        let decoded = decode_remote_catalog_json(&with_bom).unwrap();
+        assert_eq!(decoded.resolvers.len(), cat.resolvers.len());
     }
 }

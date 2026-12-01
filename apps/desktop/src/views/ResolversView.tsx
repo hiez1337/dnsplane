@@ -61,6 +61,7 @@ export const ResolversView: React.FC<ResolversViewProps> = ({
 }) => {
   const [category, setCategory] = useState<ResolverCategory | "all">("all");
   const [search, setSearch] = useState("");
+  const [expandedIps, setExpandedIps] = useState<Record<string, boolean>>({});
   const tableTitleId = useId();
 
   const latencyMap = useMemo(() => {
@@ -262,7 +263,24 @@ export const ResolversView: React.FC<ResolversViewProps> = ({
 
                   <td data-label={t.resolvers.colProtocol}>
                     <div className="mono text-[11.5px] selectable">
-                      {r.ipv4.slice(0, 2).join(", ")}
+                      {(expandedIps[r.id] ? r.ipv4 : r.ipv4.slice(0, 2)).join(", ")}
+                      {r.ipv4.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedIps((prev) => ({ ...prev, [r.id]: !prev[r.id] }))
+                          }
+                          title={r.ipv4.join(", ")}
+                          style={{
+                            backgroundColor: "var(--surface-elevated)",
+                            color: "var(--info)",
+                            border: "1px solid var(--border-subtle)",
+                          }}
+                          className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] cursor-pointer align-middle"
+                        >
+                          {expandedIps[r.id] ? "−" : `+${r.ipv4.length - 2} IP`}
+                        </button>
+                      )}
                     </div>
                     <div className="flex items-center gap-1 mt-1 flex-wrap">
                       <span

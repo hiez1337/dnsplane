@@ -169,17 +169,29 @@ async fn probe_single_availability(
         .ok()
         .and_then(|u| u.host_str().map(str::to_string));
 
-    let pinned_ip = if let Some(ref h) = host {
-        if resolver.dynamic_bootstrap {
-            bootstrap.resolve_host(h, &resolver.ipv4).await.ok().and_then(|v| v.into_iter().next())
+    let candidate_ips: Vec<Option<IpAddr>> = if let Some(ref h) = host {
+        let mut ips: Vec<IpAddr> = if resolver.dynamic_bootstrap {
+            bootstrap
+                .resolve_host(h, &resolver.ipv4)
+                .await
+                .unwrap_or_default()
         } else {
-            resolver
-                .ipv4
-                .first()
-                .and_then(|s| s.parse::<IpAddr>().ok())
+            Vec::new()
+        };
+        for raw in &resolver.ipv4 {
+            if let Ok(ip) = raw.parse::<IpAddr>()
+                && !ips.contains(&ip)
+            {
+                ips.push(ip);
+            }
+        }
+        if ips.is_empty() {
+            vec![None]
+        } else {
+            ips.into_iter().take(3).map(Some).collect()
         }
     } else {
-        None
+        vec![None]
     };
 
     let test_domain = if resolver.category == ResolverCategory::AiAccess {
@@ -197,57 +209,66 @@ async fn probe_single_availability(
                 latency_ms: None,
                 http_version: None,
                 resolved_ips: vec![],
-                bootstrap_ip: pinned_ip.map(|i| i.to_string()),
+                bootstrap_ip: candidate_ips.first().copied().flatten().map(|i| i.to_string()),
                 error: Some(e.to_string()),
             };
         }
     };
 
-    match query_doh_raw(&resolver.doh_url, &wire_q, pinned_ip, timeout).await {
-        Ok(outcome) => match parse_response(&outcome.wire_response) {
-            Ok(parsed) => {
-                let ips: Vec<String> = parsed.a_records.iter().map(|ip| ip.to_string()).collect();
-                let sinkholed = ips.iter().any(|ip| ip == "0.0.0.0" || excluded.contains(ip));
-                let status = if parsed.rcode == RCODE_NOERROR && !ips.is_empty() && !sinkholed {
-                    ResolverStatus::Online
-                } else if parsed.rcode == RCODE_NOERROR {
-                    ResolverStatus::Degraded
-                } else {
-                    ResolverStatus::Offline
-                };
-                AvailabilityEntry {
-                    resolver_id: resolver.id.clone(),
-                    status,
-                    latency_ms: Some((outcome.latency_ms * 10.0).round() / 10.0),
-                    http_version: Some(outcome.http_version),
-                    resolved_ips: ips,
-                    bootstrap_ip: outcome.used_ip.map(|i| i.to_string()),
-                    error: if sinkholed {
-                        Some("Sinkholed or excluded IP returned".to_string())
+    let mut last_err = None;
+    let mut last_ip = None;
+    let per_try_timeout = if candidate_ips.len() > 1 {
+        timeout.min(Duration::from_secs(2))
+    } else {
+        timeout
+    };
+
+    for pinned_ip in candidate_ips {
+        last_ip = pinned_ip;
+        match query_doh_raw(&resolver.doh_url, &wire_q, pinned_ip, per_try_timeout).await {
+            Ok(outcome) => match parse_response(&outcome.wire_response) {
+                Ok(parsed) => {
+                    let ips: Vec<String> = parsed.a_records.iter().map(|ip| ip.to_string()).collect();
+                    let sinkholed = ips.iter().any(|ip| ip == "0.0.0.0" || excluded.contains(ip));
+                    let status = if parsed.rcode == RCODE_NOERROR && !ips.is_empty() && !sinkholed {
+                        ResolverStatus::Online
+                    } else if parsed.rcode == RCODE_NOERROR {
+                        ResolverStatus::Degraded
                     } else {
-                        None
-                    },
+                        ResolverStatus::Offline
+                    };
+                    return AvailabilityEntry {
+                        resolver_id: resolver.id.clone(),
+                        status,
+                        latency_ms: Some((outcome.latency_ms * 10.0).round() / 10.0),
+                        http_version: Some(outcome.http_version),
+                        resolved_ips: ips,
+                        bootstrap_ip: outcome.used_ip.map(|i| i.to_string()),
+                        error: if sinkholed {
+                            Some("Sinkholed or excluded IP returned".to_string())
+                        } else {
+                            None
+                        },
+                    };
                 }
-            }
-            Err(e) => AvailabilityEntry {
-                resolver_id: resolver.id.clone(),
-                status: ResolverStatus::Degraded,
-                latency_ms: Some((outcome.latency_ms * 10.0).round() / 10.0),
-                http_version: Some(outcome.http_version),
-                resolved_ips: vec![],
-                bootstrap_ip: outcome.used_ip.map(|i| i.to_string()),
-                error: Some(e.to_string()),
+                Err(e) => {
+                    last_err = Some(e.to_string());
+                }
             },
-        },
-        Err(e) => AvailabilityEntry {
-            resolver_id: resolver.id.clone(),
-            status: ResolverStatus::Offline,
-            latency_ms: None,
-            http_version: None,
-            resolved_ips: vec![],
-            bootstrap_ip: pinned_ip.map(|i| i.to_string()),
-            error: Some(e.to_string()),
-        },
+            Err(e) => {
+                last_err = Some(e.to_string());
+            }
+        }
+    }
+
+    AvailabilityEntry {
+        resolver_id: resolver.id.clone(),
+        status: ResolverStatus::Offline,
+        latency_ms: None,
+        http_version: None,
+        resolved_ips: vec![],
+        bootstrap_ip: last_ip.map(|i| i.to_string()),
+        error: last_err,
     }
 }
 
