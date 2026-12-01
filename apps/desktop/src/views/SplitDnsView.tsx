@@ -15,6 +15,7 @@ import type {
   SplitDnsRule,
 } from "../types/ipc";
 import type { Messages } from "../i18n/messages";
+import { Select } from "../components/Select";
 
 interface SplitDnsViewProps {
   t: Messages;
@@ -253,17 +254,13 @@ export const SplitDnsView: React.FC<SplitDnsViewProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <select
+                  <Select
+                    ariaLabel={rule.name}
                     value={rule.primaryResolverId}
-                    onChange={(e) => updateRule(idx, { primaryResolverId: e.target.value })}
-                    className="dp-input h-8 w-48 text-[12px]"
-                  >
-                    {resolvers.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.name}
-                      </option>
-                    ))}
-                  </select>
+                    options={resolvers.map((r) => ({ value: r.id, label: r.name }))}
+                    onChange={(nextId) => updateRule(idx, { primaryResolverId: nextId })}
+                    className="h-8 w-48 text-[12px]"
+                  />
 
                   <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)] cursor-pointer px-2">
                     <input

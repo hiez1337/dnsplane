@@ -26,6 +26,7 @@ import type {
   ResolverProfile,
 } from "../types/ipc";
 import type { Messages } from "../i18n/messages";
+import { Select } from "../components/Select";
 
 const DEFAULT_E2E_DOMAINS = [
   "antigravity.google",
@@ -194,6 +195,11 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({
     setExpandedRowIps({});
   }, [deepReport?.checkedAt, deepReport?.resolverId]);
 
+  const resolverOptions = useMemo(
+    () => resolvers.map((r) => ({ value: r.id, label: r.name })),
+    [resolvers]
+  );
+
   const selectedResolver = useMemo(
     () => resolvers.find((r) => r.id === selectedResolverId) ?? null,
     [resolvers, selectedResolverId]
@@ -352,18 +358,13 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label={t.diagnostics.selectResolver}
+            <Select
+              ariaLabel={t.diagnostics.selectResolver}
               value={selectedResolverId}
-              onChange={(e) => onSelectResolverId(e.target.value)}
-              className="dp-input h-8 w-56 text-[12.5px]"
-            >
-              {resolvers.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}
-                </option>
-              ))}
-            </select>
+              options={resolverOptions}
+              onChange={onSelectResolverId}
+              className="h-8 w-56 text-[12.5px]"
+            />
             <input
               value={customDomains}
               onChange={(e) => setCustomDomains(e.target.value)}
@@ -835,18 +836,13 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({
                   <span style={{ color: "var(--text-muted)" }}>
                     {t.diagnostics.browserTargetResolver}:
                   </span>
-                  <select
-                    aria-label={t.diagnostics.browserTargetResolver}
+                  <Select
+                    ariaLabel={t.diagnostics.browserTargetResolver}
                     value={browserTargetResolver?.id ?? ""}
-                    onChange={(e) => setBrowserResolverId(e.target.value)}
-                    className="dp-input h-7.5 w-56 text-[12px]"
-                  >
-                    {resolvers.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.name}
-                      </option>
-                    ))}
-                  </select>
+                    options={resolverOptions}
+                    onChange={setBrowserResolverId}
+                    className="h-7.5 w-56 text-[12px]"
+                  />
                 </div>
               )}
 

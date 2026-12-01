@@ -305,9 +305,19 @@ describe("DNSPlane Desktop Frontend", () => {
     expect(initialResetButtons[0].disabled).toBe(true);
     expect(initialResetButtons[2].disabled).toBe(false);
 
-    // Switch browser DoH target to Comss.one DNS and apply to first browser (Chrome)
-    const targetSelect = within(main).getByLabelText("DoH для браузера");
-    fireEvent.change(targetSelect, { target: { value: "comss" } });
+    // Open custom in-DOM dropdown for Browser DoH target, pick Comss.one DNS, and apply to Chrome
+    const targetSelect = within(main).getByRole("combobox", { name: "DoH для браузера" });
+    fireEvent.click(targetSelect);
+    const browserListbox = within(main).getByRole("listbox", { name: "DoH для браузера" });
+    fireEvent.click(within(browserListbox).getByRole("option", { name: "Comss.one DNS" }));
+    expect(within(main).queryByRole("listbox", { name: "DoH для браузера" })).toBeNull();
+
+    // Verify E2E resolver dropdown also opens & supports keyboard navigation (ArrowDown + Enter)
+    const e2eSelect = within(main).getByRole("combobox", { name: "Резолвер для проверки" });
+    fireEvent.keyDown(e2eSelect, { key: "ArrowDown" });
+    expect(within(main).getByRole("listbox", { name: "Резолвер для проверки" })).toBeTruthy();
+    fireEvent.keyDown(e2eSelect, { key: "Enter" });
+    expect(e2eSelect.textContent).toContain("MagicDNS AI");
 
     const applyButtons = within(main).getAllByRole("button", { name: "Задать DoH" });
     fireEvent.click(applyButtons[0]);

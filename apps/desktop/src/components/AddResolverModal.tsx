@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import { X } from "lucide-react";
 import type { AddPersonalResolverInput, PersonalProvider } from "../types/ipc";
 import type { Messages } from "../i18n/messages";
+import { Select } from "./Select";
 
 interface AddResolverModalProps {
   open: boolean;
@@ -110,16 +111,17 @@ export const AddResolverModal: React.FC<AddResolverModalProps> = ({
             <label className="block text-[12px] font-medium mb-1 text-[var(--text-secondary)]">
               {t.resolvers.providerLabel}
             </label>
-            <select
+            <Select
+              ariaLabel={t.resolvers.providerLabel}
               value={provider}
-              onChange={(e) => setProvider(e.target.value as PersonalProvider)}
-              className="dp-input"
-            >
-              <option value="nextdns">NextDNS (Profile ID)</option>
-              <option value="adguard-private">AdGuard DNS Private (Device ID)</option>
-              <option value="controld-custom">Control D Custom (Resolver ID)</option>
-              <option value="generic">Custom HTTPS DoH URL</option>
-            </select>
+              options={[
+                { value: "nextdns", label: "NextDNS (Profile ID)" },
+                { value: "adguard-private", label: "AdGuard DNS Private (Device ID)" },
+                { value: "controld-custom", label: "Control D Custom (Resolver ID)" },
+                { value: "generic", label: "Custom HTTPS DoH URL" },
+              ]}
+              onChange={(nextProvider) => setProvider(nextProvider as PersonalProvider)}
+            />
           </div>
 
           <div>

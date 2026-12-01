@@ -8,6 +8,7 @@ import type {
   UserBundle,
 } from "../types/ipc";
 import type { Messages } from "../i18n/messages";
+import { Select } from "../components/Select";
 
 interface SettingsViewProps {
   t: Messages;
@@ -129,18 +130,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <label className="block text-[12px] font-medium text-[var(--text-secondary)]">
             {t.settings.targetModeLabel}
           </label>
-          <select
+          <Select
+            ariaLabel={t.settings.targetModeLabel}
             value={settings.targetMode}
-            onChange={(e) =>
-              void onUpdateSettings({ targetMode: e.target.value as TargetMode })
+            options={[
+              { value: "auto", label: t.settings.targetAuto },
+              { value: "vpn", label: t.settings.targetVpn },
+              { value: "physical", label: t.settings.targetPhysical },
+              { value: "both", label: t.settings.targetBoth },
+            ]}
+            onChange={(nextMode) =>
+              void onUpdateSettings({ targetMode: nextMode as TargetMode })
             }
-            className="dp-input max-w-xs"
-          >
-            <option value="auto">{t.settings.targetAuto}</option>
-            <option value="vpn">{t.settings.targetVpn}</option>
-            <option value="physical">{t.settings.targetPhysical}</option>
-            <option value="both">{t.settings.targetBoth}</option>
-          </select>
+            className="max-w-xs"
+          />
         </div>
 
         <div className="space-y-3 pt-1">
@@ -225,7 +228,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="flex items-center justify-between">
           <h2 className="text-[13.5px] font-semibold m-0">{t.settings.aboutTitle}</h2>
           <span className="mono text-[11.5px]" style={{ color: "var(--text-muted)" }}>
-            v1.0.3 · MIT License
+            v1.0.4 · MIT License
           </span>
         </div>
         <p style={{ color: "var(--text-secondary)" }} className="text-[12.5px] m-0">
