@@ -4,6 +4,7 @@ import {
   GitBranch,
   Globe,
   LayoutDashboard,
+  Search,
   Settings,
   ShieldCheck,
 } from "lucide-react";
@@ -18,6 +19,8 @@ export type NavTab =
   | "settings";
 
 interface SidebarProps {
+  compact: boolean;
+  onSearch: () => void;
   activeTab: NavTab;
   onSelect: (tab: NavTab) => void;
   t: Messages;
@@ -27,6 +30,8 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
+  compact,
+  onSearch,
   activeTab,
   onSelect,
   t,
@@ -62,24 +67,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   return (
-    <aside
-      style={{
-        width: "var(--sidebar-width)",
-        backgroundColor: "var(--sidebar-bg)",
-        borderRight: "1px solid var(--sidebar-border)",
-      }}
-      className="flex flex-col h-full shrink-0"
-    >
-      {/* Brand header aligned to 52px topbar height */}
-      <div
-        data-tauri-drag-region
-        style={{
-          height: "var(--topbar-height)",
-          borderBottom: "1px solid var(--sidebar-border)",
-        }}
-        className="dp-titlebar-drag flex items-center gap-2.5 px-4 shrink-0"
-      >
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <aside className="dp-sidebar" data-compact={compact}>
+      <div className="dp-brand dp-titlebar-drag" data-tauri-drag-region>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <rect
             x="1.5"
             y="1.5"
@@ -105,78 +95,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
           />
           <circle cx="12" cy="9.5" r="1.6" fill="var(--accent)" />
         </svg>
-        <div className="min-w-0">
-          <div className="text-[13.5px] font-semibold tracking-tight leading-none">DNSPlane</div>
-          <div
-            style={{ color: "var(--sidebar-muted)" }}
-            className="text-[10.5px] mt-1 truncate leading-none"
-          >
-            {t.appTagline}
-          </div>
-        </div>
+        <strong className="rail-label">DNSPlane</strong>
       </div>
-
-      {/* Navigation rail */}
-      <nav aria-label="Main navigation" className="flex-1 p-2.5 space-y-0.5 overflow-y-auto scroller">
-        {items.map((item) => {
-          const isActive = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onSelect(item.id)}
-              aria-current={isActive ? "page" : undefined}
-              style={{
-                backgroundColor: isActive ? "var(--sidebar-active)" : "transparent",
-                color: isActive ? "var(--text-primary)" : "var(--sidebar-muted)",
-                borderRadius: "var(--control-radius)",
-              }}
-              className="w-full flex items-center justify-between gap-2 px-2.5 h-8.5 text-[13px] font-medium cursor-pointer transition-colors hover:text-[var(--text-primary)] hover:bg-[var(--sidebar-hover)] border-0 text-left"
-            >
-              <span className="flex items-center gap-2.5 min-w-0">
-                <span className="shrink-0 opacity-90">{item.icon}</span>
-                <span className="truncate">{item.label}</span>
-              </span>
-              {item.badge !== undefined && (
-                <span
-                  style={{
-                    backgroundColor:
-                      item.badgeTone === "warn" ? "var(--warning-bg)" : "var(--success-bg)",
-                    color: item.badgeTone === "warn" ? "var(--warning)" : "var(--success)",
-                  }}
-                  className="mono text-[10px] font-semibold px-1.5 py-0.5 rounded-full leading-none"
-                >
-                  {item.badge}
-                </span>
-              )}
+      <button type="button" onClick={onSearch} className="dp-search" title={t.nav.commands} aria-label={t.nav.commands}>
+        <Search size={15} /><span className="rail-label">{t.nav.commands}</span><kbd className="rail-label">Ctrl K</kbd>
+      </button>
+      <nav aria-label={t.nav.workspace} className="dp-navigation scroller">
+        {items.map((item) => (
+          <React.Fragment key={item.id}>
+            {(item.id === "overview" || item.id === "diagnostics") && (
+              <div className="dp-nav-heading">{item.id === "overview" ? t.nav.workspace : t.nav.tools}</div>
+            )}
+            <button type="button" className="dp-nav-row" onClick={() => onSelect(item.id)}
+              title={item.label} aria-label={item.label} aria-current={activeTab === item.id ? "page" : undefined}>
+              {item.icon}<span className="rail-label">{item.label}</span>
+              {item.badge !== undefined && <span className="dp-nav-count rail-label" data-tone={item.badgeTone}>{item.badge}</span>}
             </button>
-          );
-        })}
+          </React.Fragment>
+        ))}
       </nav>
-
-      {/* Quiet footer */}
-      <div
-        style={{
-          borderTop: "1px solid var(--sidebar-border)",
-          color: "var(--sidebar-muted)",
-        }}
-        className="px-3.5 py-3 text-[11.5px] space-y-1.5"
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <span
-            className="status-dot"
-            style={{
-              backgroundColor: activeResolverName ? "var(--success)" : "var(--text-muted)",
-            }}
-          />
-          <span className="truncate font-medium text-[var(--text-primary)]">
-            {activeResolverName ?? "DHCP"}
-          </span>
-        </div>
-        <div className="flex items-center justify-between text-[10.5px]">
-          <span className="mono">v1.0.0</span>
-          <span>Ctrl+K</span>
-        </div>
+      <div className="dp-sidebar-profile" title={activeResolverName ?? "DHCP"}>
+        <Globe size={16} /><div className="rail-label"><small>{t.overview.activeProfile}</small>
+        <strong>{activeResolverName ?? "DHCP"}</strong></div>
       </div>
     </aside>
   );

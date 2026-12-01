@@ -6,7 +6,7 @@ import {
   PlayCircle,
   RefreshCw,
   RotateCcw,
-  Search,
+  PanelLeft,
   Square,
   Sun,
   X,
@@ -22,7 +22,9 @@ interface TopbarProps {
   onToggleLanguage: () => void;
   resolvedScheme: "dark" | "light";
   onToggleTheme: () => void;
-  onOpenPalette: () => void;
+  onToggleSidebar: () => void;
+  compact: boolean;
+  pageName: string;
   onRefresh: () => void;
   refreshing: boolean;
   vpnActive: boolean;
@@ -39,7 +41,9 @@ export const Topbar: React.FC<TopbarProps> = ({
   onToggleLanguage,
   resolvedScheme,
   onToggleTheme,
-  onOpenPalette,
+  onToggleSidebar,
+  compact,
+  pageName,
   onRefresh,
   refreshing,
   vpnActive,
@@ -71,31 +75,11 @@ export const Topbar: React.FC<TopbarProps> = ({
     >
       {/* Left: Command palette trigger & compact mode telemetry */}
       <div className="dp-titlebar-nodrag flex items-center gap-2.5 min-w-0">
-        <button
-          type="button"
-          onClick={onOpenPalette}
-          style={{
-            backgroundColor: "var(--surface-bg)",
-            border: "1px solid var(--border-strong)",
-            borderRadius: "var(--control-radius)",
-            color: "var(--text-muted)",
-          }}
-          className="flex items-center justify-between gap-3 h-8 px-2.5 w-64 text-[12px] cursor-pointer hover:border-[var(--text-muted)] transition-colors"
-        >
-          <span className="flex items-center gap-2 min-w-0">
-            <Search size={13} className="shrink-0" />
-            <span className="truncate">{t.topbar.searchShortcut}</span>
-          </span>
-          <kbd
-            style={{
-              backgroundColor: "var(--surface-elevated)",
-              border: "1px solid var(--border-subtle)",
-            }}
-            className="mono text-[10px] px-1.5 py-0.5 rounded whitespace-nowrap shrink-0"
-          >
-            Ctrl K
-          </kbd>
+        <button type="button" className="dp-btn dp-btn-ghost" aria-expanded={!compact}
+          onClick={onToggleSidebar} title={t.nav.toggle} aria-label={t.nav.toggle}>
+          <PanelLeft size={16} />
         </button>
+        <span className="dp-page-name">{pageName}</span>
 
         <span
           className="dp-badge"

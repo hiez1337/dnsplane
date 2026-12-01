@@ -30,6 +30,13 @@ import type {
 } from "./types/ipc";
 
 export const App: React.FC = () => {
+  const [compact, setCompact] = useState(() => {
+    try {
+      return window.localStorage?.getItem("dnsplane.compactSidebar") === "true";
+    } catch {
+      return false;
+    }
+  });
   const [activeTab, setActiveTab] = useState<NavTab>("overview");
   const [status, setStatus] = useState<FullStatusPayload | null>(null);
   const [catalog, setCatalog] = useState<ResolverCatalog | null>(null);
@@ -318,6 +325,8 @@ export const App: React.FC = () => {
   return (
     <div className="flex h-full w-full overflow-hidden">
       <Sidebar
+        compact={compact}
+        onSearch={() => setPaletteOpen(true)}
         activeTab={activeTab}
         onSelect={setActiveTab}
         t={t}
@@ -335,7 +344,19 @@ export const App: React.FC = () => {
           }
           resolvedScheme={resolvedScheme}
           onToggleTheme={toggleQuickTheme}
-          onOpenPalette={() => setPaletteOpen(true)}
+          compact={compact}
+          onToggleSidebar={() => {
+            setCompact((prev) => {
+              const next = !prev;
+              try {
+                window.localStorage?.setItem("dnsplane.compactSidebar", String(next));
+              } catch {
+                // Ignore restricted storage environments
+              }
+              return next;
+            });
+          }}
+          pageName={t.nav[activeTab === "split-dns" ? "splitDns" : activeTab === "nrpt-backups" ? "nrptBackups" : activeTab]}
           onRefresh={() => void loadAll()}
           refreshing={refreshing}
           vpnActive={Boolean(status?.network.vpn.active)}
@@ -346,7 +367,7 @@ export const App: React.FC = () => {
           isElevated={Boolean(status?.network.isElevated)}
         />
 
-        <main className="flex-1 overflow-y-auto scroller p-6">
+        <main className="dp-workspace flex-1 overflow-y-auto scroller">
           <div className="max-w-6xl mx-auto">
             {status && activeTab === "overview" && (
               <OverviewView

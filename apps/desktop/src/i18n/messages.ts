@@ -3,6 +3,10 @@ import type { Language, ResolverCategory, TrustTier } from "../types/ipc";
 export interface Messages {
   appTagline: string;
   nav: {
+    workspace: string;
+    tools: string;
+    toggle: string;
+    commands: string;
     overview: string;
     resolvers: string;
     splitDns: string;
@@ -195,6 +199,10 @@ export const MESSAGES: Record<Language, Messages> = {
   ru: {
     appTagline: "Windows DoH & Split-DNS",
     nav: {
+      workspace: "Рабочая область",
+      tools: "Инструменты",
+      toggle: "Свернуть или развернуть боковую панель",
+      commands: "Найти команду",
       overview: "Обзор",
       resolvers: "Резолверы",
       splitDns: "Split-DNS",
@@ -397,6 +405,10 @@ export const MESSAGES: Record<Language, Messages> = {
   en: {
     appTagline: "Windows DoH & Split-DNS",
     nav: {
+      workspace: "Workspace",
+      tools: "Tools",
+      toggle: "Toggle sidebar",
+      commands: "Find a command",
       overview: "Overview",
       resolvers: "Resolvers",
       splitDns: "Split-DNS",

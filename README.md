@@ -1,129 +1,139 @@
-# DNSPlane
+# 🌐 DNSPlane
 
-**Native Windows 10/11 Encrypted DNS (IPv4 + IPv6 DoH), Optional Split-DNS Proxy, and Network Diagnostics — in a single ~9.7 MB Rust binary.**
+<div align="center">
+  <img src="apps/desktop/src-tauri/icons/128x128.png" width="68" height="68" alt="DNSPlane icon" />
 
-[Русская версия (README.ru.md)](README.ru.md) · [Resolver Catalog](catalog/resolvers.v1.json) · [MIT License](LICENSE)
+  <p><strong>Encrypted DoH switcher, Split-DNS proxy, and end-to-end network diagnostics for Windows 10 &amp; 11.</strong></p>
 
----
+  <img src="docs/screenshots/workspace.png" width="100%" alt="DNSPlane Workspace Overview (Dark Theme, Demo Data)" />
 
-## Why DNSPlane?
+  <br />
+  <br />
 
-Most Windows DNS switchers rely on legacy `wmic.exe` scripts, spawn heavyweight Electron runtimes, break when VPN TUN adapters are active, silently leak IPv6 DNS, or leave dead `127.0.0.1:53` entries after a reboot.
+  [![Download](https://img.shields.io/badge/Download-Windows_x64_ZIP-1b4ed8?logo=windows11&logoColor=white)](https://github.com/hiez1337/dnsplane/releases/latest)
+  [![Release](https://img.shields.io/github/v/release/hiez1337/dnsplane?label=Release&color=346bf1)](https://github.com/hiez1337/dnsplane/releases/latest)
+  [![Tauri](https://img.shields.io/badge/Tauri-2.5-24C8DB?logo=tauri&logoColor=white)](https://v2.tauri.app/)
+  [![React](https://img.shields.io/badge/React-19.1-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+  [![Rust](https://img.shields.io/badge/Rust-Edition_2024-DEA584?logo=rust&logoColor=black)](https://www.rust-lang.org/)
+  [![Windows CI](https://github.com/hiez1337/dnsplane/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hiez1337/dnsplane/actions/workflows/ci.yml)
+  [![License](https://img.shields.io/badge/License-MIT-555.svg)](LICENSE)
 
-**DNSPlane** is engineered from first principles in **Rust + Tauri v2 (WebView2)** around a **hybrid zero-bloat architecture**:
+  <br />
 
-1. **Portable OS Native DoH (Default — Zero Background Process)**
-   Directly configures Windows 11 native DNS-over-HTTPS (`DohWellKnownServers` + per-interface `DohInterfaceSettings` `DohFlags = 9` Encrypted Only / `1` Auto) for both **IPv4 and IPv6** without running any background daemon.
-2. **Optional 1-Click Windows Service (`DNSPlaneService`) + Split-DNS**
-   Need per-domain routing (e.g., route AI/Dev domains through a Smart-DNS while keeping banking and general traffic on clean Cloudflare/Google/domestic DNS) or zero-UAC profile switching? Install the built-in Windows Service (`dnsplane.exe --service`):
-   - Hardened Named Pipe IPC (`\\.\pipe\dnsplane-svc-v1`) with strict SDDL ACL & remote-client rejection.
-   - Local encrypted Split-DNS proxy bound strictly to `127.0.0.53..55:53` (never `0.0.0.0:53`, zero conflicts with WSL2/Docker/ICS).
-   - Automatic `AAAA` suppression (prevents ISP IPv6 leaks on IPv4-only relays) & `HTTPS`/`SVCB` (Type 64/65) stripping (prevents QUIC UDP/443 bypassing TCP SNI proxies).
-   - Automatic LAN / Active Directory / NCSI bypass (`.local`, `.lan`, `.corp`, `.home.arpa`, `msftconnecttest.com`).
-   - `1.5s` fast failover + `30s` circuit breaker, bounded `4,096`-entry TTL cache, and bounded `500`-entry RAM-only query log ring buffer.
-   - SCM auto-recovery (`1s` / `3s` / `5s`) + graceful shutdown DNS auto-restore so a crash or reboot never breaks your internet.
-
----
-
-## Key Features
-
-- **35 Curated Live-Verified Resolvers** across 6 categories (**AI & Dev**, **Speed**, **Privacy**, **AdBlock & Security**, **Family Safe**, **Regional Clean**) with built-in offline geometric SVG provider icons and optional GitHub catalog sync.
-- **Personal DoH Wizard**: First-class setup for **NextDNS** (Profile ID + Device Label), **AdGuard DNS Private**, **Control D Custom**, and any custom `https://` RFC 8484 endpoint.
-- **Dynamic Bootstrap IP Refresh**: Automatically resolves fresh IPv4 endpoints over pinned DoH (`1.1.1.1` / `8.8.8.8` / `77.88.8.1`) before applying Smart-DNS providers that rotate IPs.
-- **VPN-Aware & IPv6-Leak-Safe**: Detects active TUN/WireGuard/OpenVPN/sing-box adapters via Win32 `GetAdaptersAddresses`, preserves VPN routes during Panic Reset, and flags unencrypted IPv6 DNS leaks.
-- **Real E2E Diagnostics**: Verifies the full path (`DoH -> Resolved IP -> Strict TLS SNI -> HTTP status`), audits Chromium/Firefox Secure DNS bypasses (read-only), and detects Wi-Fi Captive Portals via NCSI with 1-click **5-minute Pause**.
-- **NRPT Policy Auditor & Atomic Backups**: Detects stale/sinkhole Windows NRPT (`DnsPolicyConfig`) rules and creates atomic JSON snapshots before every change.
-- **Monochrome Keyboard-First Desktop UI + Full Native CLI**: Dark/Light/System themes, Russian & English localization, `Ctrl+K` Command Palette, Dry-Run preview, and full scriptable `--json` CLI in the exact same `dnsplane.exe` binary.
+  **🇬🇧 English** · [🇷🇺 Русский](README.ru.md) · [📋 Resolver Catalog](catalog/resolvers.v1.json) · [📦 Latest Release](https://github.com/hiez1337/dnsplane/releases/latest)
+</div>
 
 ---
 
-## Installation
+## 📖 Overview
 
-### Portable ZIP (Recommended)
+**DNSPlane** is a lightweight desktop app and CLI utility for configuring encrypted **DNS over HTTPS (DoH)** on Windows without background bloat.
 
-1. Download `dnsplane-v1.0.0-windows-x64.zip` from [GitHub Releases](https://github.com/hiez1337/dnsplane/releases).
-2. Verify checksum against `SHA256SUMS.txt`.
-3. Extract anywhere and run `dnsplane.exe` (no installer required; statically linked VC++ runtime).
+- **Windows 11 Native DoH:** Writes `DohFlags` and encrypted templates directly to Windows adapters—once applied, you can exit the app completely.
+- **Split-DNS Local Proxy:** Optional local Windows Service (`127.0.0.53:53` / `127.0.0.1` / `::1`) for domain-level routing, `AAAA` suppression, `HTTPS`/`SVCB` (QUIC) stripping, and Windows 10 support.
+- **35 Curated Offline Resolvers + Personal Endpoints:** Built-in catalog with trust-tier labels, parallel latency testing, and custom **NextDNS**, **AdGuard Private**, and **Control D** support.
+- **End-to-End Diagnostics:** Verifies the full **DoH → IP → strict TLS SNI → HTTP** path, audits browser Secure DNS settings (Chrome, Edge, Brave, Vivaldi, Opera, Firefox), and checks Wi-Fi Captive Portals.
+- **Safety First:** Full **Dry-Run Preview** before applying, automatic snapshots of adapter DNS & Windows **NRPT** policies, **5-minute Captive Portal pause**, and one-click **Panic DHCP Reset** that preserves active VPN routes.
 
-### Scoop
+<details>
+<summary>🖼️ More screenshots — Light theme catalog, Split-DNS routing, and E2E diagnostics</summary>
 
-```powershell
-scoop install https://raw.githubusercontent.com/hiez1337/dnsplane/main/packaging/scoop/dnsplane.json
+<br />
+
+**Resolver Catalog (Light Theme, Demo Data)**
+![DNSPlane Resolver Catalog in Light Theme](docs/screenshots/catalog.png)
+
+**Split-DNS Routing & RAM-Only Query Log**
+![DNSPlane Split-DNS View](docs/screenshots/split-dns.png)
+
+**End-to-End DoH → TLS → HTTP Diagnostics**
+![DNSPlane Diagnostics View](docs/screenshots/diagnostics.png)
+
+</details>
+
+---
+
+## ⚡ DNS Modes
+
+| | OS Native DoH (Windows 11) | Split-DNS Proxy (Windows 10 & 11) |
+| :--- | :--- | :--- |
+| **Background process** | None required after applying | Optional local Windows Service |
+| **Routing scope** | System-wide per-adapter DNS + `DohFlags = 9` / `1` | Per-domain rules + local LAN bypass |
+| **Hardening** | Native Windows DoH template registration | Upstream DoH with `1.5s` failover, `AAAA` & `HTTPS`/`SVCB` filters |
+| **VPN & IPv6** | Leaves VPN adapters untouched by default; leak audit | Needs local UDP/TCP access to `::1` on IPv6-enabled adapters |
+
+> Press **Ctrl+K** anywhere in the app to jump between views, switch resolvers, run probes, or reset to DHCP.
+
+---
+
+## 🏗️ Workspace Architecture
+
+```text
+dnsplane/
+├── catalog/
+│   └── resolvers.v1.json       # 35 curated offline DoH/DoT profiles + trust tiers
+├── crates/
+│   ├── dnsplane-core/          # Catalog schema, settings, split-DNS rules, validation
+│   ├── dnsplane-probe/         # Parallel DoH latency matrix & E2E DNS -> TLS -> HTTP probe
+│   ├── dnsplane-proxy/         # Local encrypted Split-DNS proxy & RAM-only ring-buffer log
+│   └── dnsplane-win/           # Windows adapters, Native DoH registry, NRPT, NCSI & Service IPC
+└── apps/desktop/
+    ├── src/                    # React 19 + TypeScript + Tailwind CSS v4 + Lucide icons
+    └── src-tauri/              # Tauri 2 desktop host, tray icon & Clap CLI entrypoint
 ```
 
 ---
 
-## CLI Quick Reference
+## ⌨️ Command Line (CLI)
 
-`dnsplane.exe` launches the GUI when invoked with no arguments, and acts as a full native CLI when given a subcommand:
+The portable `dnsplane.exe` binary includes a full CLI with `--json` output and `--dry-run` previews:
 
 ```powershell
-# Inspect adapters, VPN state, IPv4+IPv6 DoH templates, IPv6 leak risk & NRPT
-dnsplane status --json
-
-# List all 35 built-in + custom resolvers
-dnsplane list
-dnsplane list --category ai-access
-
-# Parallel HTTP/2 DoH latency benchmark across all resolvers
-dnsplane check --timeout 3
-
-# Deep E2E probe (DoH -> IP -> TLS SNI -> HTTP) for AI & Dev domains
-dnsplane probe cloudflare --json
-
-# Preview (Dry-Run) switching DNS & Win11 DoH without modifying the OS
-dnsplane switch cloudflare --dry-run --json
-
-# Apply a resolver profile (auto-elevates quietly via UAC or uses DNSPlaneService)
-dnsplane switch cloudflare
-
-# Panic Reset physical adapters back to DHCP (preserves active VPN routes)
-dnsplane reset --dry-run
-dnsplane reset
-
-# Read-only browser Secure DNS bypass audit & Captive Portal check
-dnsplane browser-audit --json
-dnsplane captive-check --json
-
-# Manage optional background Windows Service
-dnsplane service status
-dnsplane service install
-dnsplane service uninstall
+.\dnsplane.exe status --json
+.\dnsplane.exe switch cloudflare --dry-run --json
+.\dnsplane.exe check --json
+.\dnsplane.exe probe cloudflare --json
+.\dnsplane.exe nrpt status --json
+.\dnsplane.exe browser-audit --json
+.\dnsplane.exe captive-check --json
+.\dnsplane.exe backups list --json
+.\dnsplane.exe --help
 ```
 
 ---
 
-## Security & Trust Model
+## 🚀 Quick Start & Build
 
-- **Zero Telemetry & Offline-First**: DNSPlane sends zero analytics. Query logs live strictly in a 500-entry RAM ring buffer and are never written to disk.
-- **Explicit SNI-Proxy Disclosure**: Resolvers in the **AI & Dev** category (`GeoHide`, `MagicDNS`, `Malw`, `Comss`, `DNS-AI`) operate as third-party SNI proxies for specific geo-restricted AI endpoints. TLS remains end-to-end encrypted, but the operator observes SNI hostnames and client IP. DNSPlane clearly labels them as `3rd-Party SNI Proxy` and recommends scoping them via Split-DNS rules while routing banking/domestic domains directly.
-- **No `wmic.exe`**: Uses Win32 `GetAdaptersAddresses`, `NotifyIpInterfaceChange`, `dnsapi.dll::DnsFlushResolverCache`, Registry `Dnscache` / `DnsPolicyConfig`, and `netsh` — fully compatible with Windows 11 24H2+.
+### Portable Release
+1. Download the `windows-x64` ZIP archive and `SHA256SUMS.txt` from the [Latest Release](https://github.com/hiez1337/dnsplane/releases/latest).
+2. Extract the archive and run `dnsplane.exe`.
+3. Open **Resolvers**, click **Dry-Run** (eye icon) to preview adapter changes, then click **Apply**.
 
----
-
-## Building from Source
-
-Prerequisites: Windows 10/11 x64, Rust stable (`1.92+`, MSVC toolchain), Node.js 22+, `pnpm`.
+### Build from Source
+Requirements: **Rust (stable MSVC + Windows SDK)**, **Node.js 22+**, **pnpm**, and **Microsoft Edge WebView2**.
 
 ```powershell
-# 1. Build frontend
 cd apps/desktop
-pnpm install
+pnpm install --frozen-lockfile
 pnpm typecheck
 pnpm test
 pnpm build
 
-# 2. Test & build Rust workspace + single executable
 cd ../..
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo build --release -p dnsplane
-# Output: target/release/dnsplane.exe
+cargo test --workspace --locked
+cargo build --release --locked -p dnsplane
 ```
 
 ---
 
-## Design Attribution
+## 🔒 Privacy & Attribution
 
-DNSPlane's monochrome, quiet, precision-tool visual aesthetic is inspired by **[T3 Code](https://github.com/pingdotgg/t3code)**.
-DNSPlane is an independent open-source project with original code, architecture, branding, and iconography, and is **not affiliated with, endorsed by, or sponsored by Ping Labs or T3 Code**.
+- **RAM-only query log:** The Split-DNS proxy keeps at most **500 entries in memory**, with instant pause and clear controls—nothing is written to disk.
+- **Provider trust transparency:** Your selected DNS provider receives routed queries. Some *AI & Dev* profiles act as **third-party SNI proxies**; review their trust badges before routing sensitive domains.
+- **UI inspiration:** Monochrome layout and palette inspired by [T3 Code](https://github.com/pingdotgg/t3code) (independent project, not affiliated).
+
+---
+
+<div align="center">
+  <sub>Licensed under the <a href="LICENSE">MIT License</a> · Built for Windows 10 &amp; 11</sub>
+</div>

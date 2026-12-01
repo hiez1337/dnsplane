@@ -144,7 +144,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       )}
 
       {/* 4 Quiet monochrome KPI cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+      <div className="dp-metrics">
         <div className="dp-card p-4 space-y-2">
           <div style={{ color: "var(--text-muted)" }} className="text-[11.5px] font-medium">
             {t.overview.activeProfile}
@@ -232,29 +232,23 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         <h2 className="text-[13px] font-semibold tracking-tight m-0 text-[var(--text-secondary)]">
           {t.overview.quickSwitch}
         </h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+        <div className="dp-resolver-list">
           {fallbackQuick.map((r) => {
             const isActive = status.settings.activeResolverId === r.id;
             const isBusy = busyId === r.id;
             return (
               <div
                 key={r.id}
-                className="dp-card p-3.5 flex flex-col justify-between gap-3"
-                style={
-                  isActive
-                    ? { borderColor: "var(--accent)", backgroundColor: "var(--surface-bg)" }
-                    : undefined
-                }
+                className="dp-resolver-row"
+                data-active={isActive}
               >
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <ProviderIcon iconId={r.iconId} size={20} />
-                      <span className="font-semibold text-[13px] truncate">{r.name}</span>
-                    </div>
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ProviderIcon iconId={r.iconId} size={20} />
+                    <span className="font-semibold text-[13px] truncate">{r.name}</span>
                     {isActive && (
                       <span
-                        className="dp-badge"
+                        className="dp-badge shrink-0"
                         style={{
                           backgroundColor: "var(--success-bg)",
                           color: "var(--success)",
@@ -289,7 +283,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     className="dp-btn h-7.5 px-2.5 text-[11.5px]"
                     title={t.overview.dryRunBtn}
                   >
-                    <Eye size={12} />
+                    <Eye size={12} /> {t.overview.dryRunBtn}
                   </button>
                 </div>
               </div>
