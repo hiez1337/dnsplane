@@ -61,6 +61,7 @@ export const Topbar: React.FC<TopbarProps> = ({
 
   return (
     <header
+      data-tauri-drag-region
       style={{
         height: "var(--topbar-height)",
         backgroundColor: "var(--topbar-bg)",

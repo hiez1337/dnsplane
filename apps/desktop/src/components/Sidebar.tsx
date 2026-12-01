@@ -72,6 +72,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     >
       {/* Brand header aligned to 52px topbar height */}
       <div
+        data-tauri-drag-region
         style={{
           height: "var(--topbar-height)",
           borderBottom: "1px solid var(--sidebar-border)",

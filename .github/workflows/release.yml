@@ -34,7 +34,7 @@ jobs:
           pnpm build
 
       - name: Build optimized release binary
-        run: cargo build --release -p dnsplane
+        run: cargo build --release -p dnsplane --features custom-protocol
 
       - name: Package portable ZIP and SHA256SUMS
         shell: pwsh

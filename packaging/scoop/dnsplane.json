@@ -6,7 +6,7 @@
   "architecture": {
     "64bit": {
       "url": "https://github.com/hiez1337/dnsplane/releases/download/v1.0.0/dnsplane-v1.0.0-windows-x64.zip",
-      "hash": "650be847418711f295e8db7dddbd28d6a4b76584190c20ba2c64e14dfa9932ae"
+      "hash": "ebb85340624b4dc30b2b39218992502012cd91f21cd0f9091bc486ff24c5f913"
     }
   },
   "bin": "dnsplane.exe",
