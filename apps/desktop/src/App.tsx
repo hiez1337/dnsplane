@@ -73,13 +73,13 @@ export const App: React.FC = () => {
         api.getFullStatus(),
         api.getCatalog(),
         api.getSplitRules(),
-        api.listBackups(),
+        api.listBackups().catch((err) => { showToast("err", String(err)); return null; }),
         api.getQueryLog(120),
       ]);
       setStatus(st);
       setCatalog(cat);
       setRules(rl);
-      setBackups(bks);
+      if (bks !== null) setBackups(bks);
       setQueryLog(qlog);
     } catch (err) {
       showToast("err", String(err));
@@ -129,7 +129,7 @@ export const App: React.FC = () => {
         setActiveTab("overview");
       } else if (outcome.success) {
         setDryRunPreview(null);
-        showToast("ok", `Applied ${id}`);
+        showToast("ok", [`Applied ${id}`, ...outcome.warnings].join(" "));
         await loadAll();
       } else {
         showToast("err", outcome.error ?? "Apply failed");
@@ -388,6 +388,7 @@ export const App: React.FC = () => {
                 resolvers={resolvers}
                 rules={rules}
                 queryLog={queryLog}
+                onSaveError={(message) => showToast("err", message)}
                 onSaveRules={async (next) => {
                   const saved = await api.saveSplitRules(next);
                   setRules(saved);
@@ -472,8 +473,8 @@ export const App: React.FC = () => {
                 onRestoreBackup={async (id, restoreNrpt) => {
                   setBusyId(id);
                   try {
-                    await api.restoreBackup(id, restoreNrpt);
-                    showToast("ok", `Restored backup ${id}`);
+                    const outcome = await api.restoreBackup(id, restoreNrpt);
+                    showToast("ok", [`Restored backup ${id}`, ...outcome.warnings].join(" "));
                     await loadAll();
                   } catch (err) {
                     showToast("err", String(err));

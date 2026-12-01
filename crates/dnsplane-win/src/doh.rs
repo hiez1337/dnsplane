@@ -84,20 +84,47 @@ pub fn inspect_doh_summary() -> DohStatusSummary {
 }
 
 pub fn read_interface_doh_flags(interface_guid: &str) -> HashMap<String, u64> {
-    let mut map = HashMap::new();
+    read_interface_doh_settings(interface_guid).0
+}
+
+pub(crate) fn read_interface_doh_settings(
+    interface_guid: &str,
+) -> (HashMap<String, u64>, HashMap<String, String>) {
+    let mut flags_by_ip = HashMap::new();
+    let mut templates = HashMap::new();
     for family in ["Doh", "Doh6"] {
         let path = format!(r"{DOH_IFACE_BASE_KEY}\{interface_guid}\DohInterfaceSettings\{family}");
-        if let Ok(key) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(&path, KEY_READ) {
+        if let Ok(key) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(&path, KEY_READ)
+        {
             for ip in key.enum_keys().flatten() {
                 if let Ok(sub) = key.open_subkey_with_flags(&ip, KEY_READ)
                     && let Ok(flags) = sub.get_value::<u64, _>("DohFlags")
                 {
-                    map.insert(ip, flags);
+                    let template = sub
+                        .get_value::<String, _>("DohTemplate")
+                        .ok()
+                        .filter(|url| !url.is_empty())
+                        .or_else(|| {
+                            let path = format!(r"{DOH_WELL_KNOWN_KEY}\{ip}");
+                            RegKey::predef(HKEY_LOCAL_MACHINE)
+                                .open_subkey(path)
+                                .ok()?
+                                .get_value::<String, _>("Template")
+                                .ok()
+                        });
+                    let ip = ip
+                        .parse::<std::net::IpAddr>()
+                        .map(|addr| addr.to_string())
+                        .unwrap_or(ip);
+                    if let Some(url) = template.filter(|url| !url.is_empty()) {
+                        templates.insert(ip.clone(), url);
+                    }
+                    flags_by_ip.insert(ip, flags);
                 }
             }
         }
     }
-    map
+    (flags_by_ip, templates)
 }
 
 /// Registers a Windows 11 DoH server template globally (netsh dns + registry fallback) and sets
@@ -108,11 +135,24 @@ pub fn configure_win11_doh_server(
     doh_template: &str,
     encrypted_only: bool,
 ) -> Result<()> {
-    let fallback_arg = if encrypted_only { "udpfallback=no" } else { "udpfallback=yes" };
+    configure_interface_doh(interface_guid, server_ip, doh_template, encode_doh_flags(encrypted_only))
+}
+
+pub(crate) fn configure_interface_doh(
+    interface_guid: &str,
+    server_ip: &str,
+    doh_template: &str,
+    flags: u64,
+) -> Result<()> {
+    let fallback_arg = if flags & 8 != 0 {
+        "udpfallback=no"
+    } else {
+        "udpfallback=yes"
+    };
     // Register global template cleanly via netsh dns (fall back to `set encryption` if already registered).
     let add_out = Command::new("netsh")
         .args([
-            "dns",
+            "dnsclient",
             "add",
             "encryption",
             &format!("server={server_ip}"),
@@ -123,9 +163,9 @@ pub fn configure_win11_doh_server(
         .creation_flags(CREATE_NO_WINDOW)
         .output();
     if !add_out.as_ref().is_ok_and(|o| o.status.success()) {
-        let _ = Command::new("netsh")
+        let update = Command::new("netsh")
             .args([
-                "dns",
+                "dnsclient",
                 "set",
                 "encryption",
                 &format!("server={server_ip}"),
@@ -134,24 +174,31 @@ pub fn configure_win11_doh_server(
                 fallback_arg,
             ])
             .creation_flags(CREATE_NO_WINDOW)
-            .output();
+            .output()
+            .context("failed to run netsh dnsclient set encryption")?;
+        anyhow::ensure!(
+            update.status.success(),
+            "Could not register DoH settings for {server_ip}: {}",
+            update.status
+        );
     }
 
     // Ensure WellKnownServers registry key exists as well.
     let wk_path = format!(r"{DOH_WELL_KNOWN_KEY}\{server_ip}");
-    if let Ok((key, _)) = RegKey::predef(HKEY_LOCAL_MACHINE).create_subkey(&wk_path) {
-        let _ = key.set_value("Template", &doh_template);
-    }
+    let (key, _) = RegKey::predef(HKEY_LOCAL_MACHINE).create_subkey(&wk_path)?;
+    key.set_value("Template", &doh_template)?;
 
     // Enforce per-interface DohFlags (REG_QWORD: 1 = Auto, 9 = Encrypted Only).
-    let family = if server_ip.contains(':') { "Doh6" } else { "Doh" };
-    let if_path = format!(
-        r"{DOH_IFACE_BASE_KEY}\{interface_guid}\DohInterfaceSettings\{family}\{server_ip}"
-    );
+    let family = if server_ip.contains(':') {
+        "Doh6"
+    } else {
+        "Doh"
+    };
+    let if_path =
+        format!(r"{DOH_IFACE_BASE_KEY}\{interface_guid}\DohInterfaceSettings\{family}\{server_ip}");
     let (if_key, _) = RegKey::predef(HKEY_LOCAL_MACHINE)
         .create_subkey(&if_path)
         .with_context(|| format!("failed to write DohInterfaceSettings for {server_ip}"))?;
-    let flags = encode_doh_flags(encrypted_only);
     if_key.set_value("DohFlags", &flags)?;
     if_key.set_value("DohTemplate", &doh_template)?;
 
@@ -159,9 +206,21 @@ pub fn configure_win11_doh_server(
 }
 
 pub fn clear_interface_doh_flags(interface_guid: &str) {
+    let _ = clear_doh_family(interface_guid, "DohInterfaceSettings");
+}
+
+pub(crate) fn clear_doh_family(interface_guid: &str, subkey: &str) -> Result<()> {
     let base = format!(r"{DOH_IFACE_BASE_KEY}\{interface_guid}");
-    if let Ok(key) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(&base, KEY_WRITE) {
-        let _ = key.delete_subkey_all("DohInterfaceSettings");
+    let result = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(
+            &base,
+            KEY_READ | KEY_WRITE | windows_sys::Win32::Storage::FileSystem::DELETE,
+        )
+        .and_then(|key| key.delete_subkey_all(subkey));
+    match result {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).context("Could not clear interface DoH settings"),
     }
 }
 

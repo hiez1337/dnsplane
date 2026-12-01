@@ -14,22 +14,40 @@ use dnsplane_proxy::{ProxyStats, QueryEvent};
 use dnsplane_win::{
     ApplyOutcome, ApplyRequest, DohStatusSummary, NetworkOverview, NrptAuditReport, ServiceCommand,
     ServiceInstallStatus, ServiceResponse, audit_nrpt_rules, clean_flagged_nrpt_rules,
-    execute_apply_request, execute_panic_reset, execute_restore_backup,
-    execute_restore_backup_snapshot, inspect_doh_summary, inspect_network_overview,
+    execute_apply_request, execute_panic_reset, inspect_doh_summary, inspect_network_overview,
     install_service, is_elevated, is_service_pipe_reachable, query_service_status,
     run_elevated_apply_plan, send_service_command, uninstall_service,
 };
-use parking_lot::Mutex;
+use tokio::sync::Mutex;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::State;
 
 pub struct AppState {
     pub store: ConfigStore,
-    pub captive_pause_backup_id: Arc<Mutex<Option<String>>>,
-    pub captive_pause_prev_resolver_id: Arc<Mutex<Option<String>>>,
+    pub captive_pause: Arc<Mutex<Option<CaptivePause>>>,
+    pub save_rules_lock: Mutex<()>,
+}
+
+pub struct CaptivePause {
+    backup_id: String,
+    resolver_id: Option<String>,
+}
+
+impl CaptivePause {
+    async fn resume(&self, store: &ConfigStore) -> Result<ApplyOutcome, String> {
+        let outcome = crate::cli::restore_available_backup(store, self.backup_id.clone(), false)
+            .await
+            .map_err(|e| e.to_string())?;
+        if !outcome.success {
+            return Err(outcome.error.unwrap_or_else(|| "Restore failed".into()));
+        }
+        let mut settings = store.load_settings();
+        settings.active_resolver_id = self.resolver_id.clone();
+        store.save_settings(&settings).map_err(|e| e.to_string())?;
+        Ok(outcome)
+    }
 }
 
 async fn run_elevated_plan_async(plan: ElevatedPlan) -> Result<ElevatedResult, String> {
@@ -84,7 +102,7 @@ pub async fn get_full_status(state: State<'_, AppState>) -> Result<FullStatusPay
     } else {
         None
     };
-    let captive_paused = state.captive_pause_backup_id.lock().is_some();
+    let captive_paused = state.captive_pause.lock().await.is_some();
 
     Ok(FullStatusPayload {
         network,
@@ -164,18 +182,28 @@ pub async fn save_split_rules(
     state: State<'_, AppState>,
     rules: Vec<SplitDnsRule>,
 ) -> Result<Vec<SplitDnsRule>, String> {
+    let _save = state.save_rules_lock.lock().await;
     state.store.save_rules(&rules).map_err(|e| e.to_string())?;
-    if is_service_pipe_reachable() {
+    let service = query_service_status();
+    if service.running || service.pipe_reachable {
         let cat = state.store.effective_catalog();
         let settings = state.store.load_settings();
-        let _ = send_service_command(&ServiceCommand::ReloadSplitRules {
+        let response = send_service_command(&ServiceCommand::ReloadSplitRules {
             resolvers: cat.resolvers,
             rules: rules.clone(),
             default_upstream_id: settings.default_split_upstream_id,
             fallback_upstream_ids: settings.fallback_split_upstream_ids,
             bypass_lan: settings.bypass_lan_domains,
         })
-        .await;
+        .await
+        .map_err(|e| format!("Rules saved. Could not confirm proxy reload: {e}"))?;
+        match response {
+            ServiceResponse::ProxyStatus { .. } => {}
+            ServiceResponse::Error { message } => {
+                return Err(format!("Rules saved. Proxy reload failed: {message}"));
+            }
+            _ => return Err("Rules saved. Unexpected proxy reload response".into()),
+        }
     }
     Ok(rules)
 }
@@ -289,7 +317,10 @@ pub async fn panic_reset(state: State<'_, AppState>, dry_run: bool) -> Result<Ap
             .await
             .map_err(|e| e.to_string())?
         {
-            ServiceResponse::ApplyResult { outcome } => outcome,
+            ServiceResponse::ApplyResult { mut outcome } => {
+                outcome.backup_id = outcome.backup_id.map(|id| format!("service:{id}"));
+                outcome
+            }
             ServiceResponse::Error { message } => return Err(message),
             other => return Err(format!("Unexpected service reply: {other:?}")),
         }
@@ -315,76 +346,41 @@ pub async fn pause_for_captive_portal(
     state: State<'_, AppState>,
     minutes: u64,
 ) -> Result<ApplyOutcome, String> {
-    let prev_resolver_id = state.store.load_settings().active_resolver_id;
-    let outcome = panic_reset(state.clone(), false).await?;
-    if let Some(ref bid) = outcome.backup_id {
-        *state.captive_pause_backup_id.lock() = Some(bid.clone());
-        *state.captive_pause_prev_resolver_id.lock() = prev_resolver_id;
-        let store = state.store.clone();
-        let pause_slot = Arc::clone(&state.captive_pause_backup_id);
-        let prev_slot = Arc::clone(&state.captive_pause_prev_resolver_id);
-        let bid_clone = bid.clone();
-        let local_snap = store.load_backup(&bid_clone).ok();
-        let wait_secs = minutes.clamp(1, 30) * 60;
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(wait_secs)).await;
-            let (still_same, saved_prev) = {
-                let mut g = pause_slot.lock();
-                if g.as_deref() == Some(bid_clone.as_str()) {
-                    *g = None;
-                    let prev = prev_slot.lock().take();
-                    (true, prev)
-                } else {
-                    (false, None)
-                }
-            };
-            if still_same {
-                let restored_ok = if is_service_pipe_reachable() {
-                    matches!(
-                        send_service_command(&ServiceCommand::RestoreBackup {
-                            backup_id: bid_clone,
-                            restore_nrpt: false,
-                            snapshot: local_snap,
-                        })
-                        .await,
-                        Ok(ServiceResponse::ApplyResult { outcome }) if outcome.success
-                    )
-                } else if is_elevated() {
-                    let r = if let Some(ref snap) = local_snap {
-                        execute_restore_backup_snapshot(snap, false)
-                    } else {
-                        execute_restore_backup(&store, &bid_clone, false)
-                    };
-                    matches!(r, Ok(outcome) if outcome.success)
-                } else {
-                    false
-                };
-                if restored_ok && saved_prev.is_some() {
-                    let mut settings = store.load_settings();
-                    settings.active_resolver_id = saved_prev;
-                    let _ = store.save_settings(&settings);
-                }
-            }
-        });
+    let mut slot = state.captive_pause.lock().await;
+    if slot.is_some() {
+        return Err("Already paused".into());
     }
+    let resolver_id = state.store.load_settings().active_resolver_id;
+    let outcome = panic_reset(state.clone(), false).await?;
+    let backup_id = outcome
+        .backup_id
+        .clone()
+        .ok_or("No backup for captive pause")?;
+    *slot = Some(CaptivePause {
+        backup_id: backup_id.clone(),
+        resolver_id,
+    });
+    let store = state.store.clone();
+    let pause = Arc::clone(&state.captive_pause);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(minutes.clamp(1, 30) * 60)).await;
+        let mut slot = pause.lock().await;
+        if let Some(saved) = slot.as_ref()
+            && saved.backup_id == backup_id
+            && saved.resume(&store).await.is_ok()
+        {
+            *slot = None;
+        }
+    });
     Ok(outcome)
 }
 
 #[tauri::command]
 pub async fn resume_from_captive_pause(state: State<'_, AppState>) -> Result<ApplyOutcome, String> {
-    let bid = state
-        .captive_pause_backup_id
-        .lock()
-        .take()
-        .ok_or_else(|| "Not currently paused".to_string())?;
-    let prev_resolver_id = state.captive_pause_prev_resolver_id.lock().take();
-    let store = state.store.clone();
-    let outcome = restore_backup(state, bid, false).await?;
-    if outcome.success && prev_resolver_id.is_some() {
-        let mut settings = store.load_settings();
-        settings.active_resolver_id = prev_resolver_id;
-        let _ = store.save_settings(&settings);
-    }
+    let mut slot = state.captive_pause.lock().await;
+    let pause = slot.as_ref().ok_or("Not currently paused")?;
+    let outcome = pause.resume(&state.store).await?;
+    *slot = None;
     Ok(outcome)
 }
 
@@ -476,13 +472,13 @@ pub async fn clean_nrpt(state: State<'_, AppState>) -> Result<usize, String> {
     let doh = inspect_doh_summary();
     let overview = inspect_network_overview(&doh.registered_ipv6_ips).map_err(|e| e.to_string())?;
     let audit = audit_nrpt_rules();
-    let _ = state.store.save_backup(BackupSnapshot {
+    state.store.save_backup(BackupSnapshot {
         id: String::new(),
         label: "pre-nrpt-clean".to_string(),
         created_at: chrono::Utc::now(),
         adapters: overview.adapters,
         nrpt_rules: audit.rules,
-    });
+    }).map_err(|e| format!("Could not save backup before NRPT cleanup: {e}"))?;
 
     if is_elevated() {
         clean_flagged_nrpt_rules().map_err(|e| e.to_string())
@@ -506,20 +502,9 @@ pub async fn clean_nrpt(state: State<'_, AppState>) -> Result<usize, String> {
 
 #[tauri::command]
 pub async fn list_backups(state: State<'_, AppState>) -> Result<Vec<BackupSnapshot>, String> {
-    let mut list = state.store.list_backups().map_err(|e| e.to_string())?;
-    if is_service_pipe_reachable()
-        && let Ok(ServiceResponse::BackupList { backups }) =
-            send_service_command(&ServiceCommand::ListBackups).await
-    {
-        let mut seen: HashSet<String> = list.iter().map(|b| b.id.clone()).collect();
-        for b in backups {
-            if seen.insert(b.id.clone()) {
-                list.push(b);
-            }
-        }
-        list.sort_by_key(|b| std::cmp::Reverse(b.created_at));
-    }
-    Ok(list)
+    crate::cli::available_backups(&state.store)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -528,40 +513,9 @@ pub async fn restore_backup(
     backup_id: String,
     restore_nrpt: bool,
 ) -> Result<ApplyOutcome, String> {
-    let local_snap = state.store.load_backup(&backup_id).ok();
-    if is_elevated() {
-        if let Some(ref snap) = local_snap {
-            execute_restore_backup_snapshot(snap, restore_nrpt).map_err(|e| e.to_string())
-        } else {
-            execute_restore_backup(&state.store, &backup_id, restore_nrpt)
-                .map_err(|e| e.to_string())
-        }
-    } else if is_service_pipe_reachable() {
-        match send_service_command(&ServiceCommand::RestoreBackup {
-            backup_id,
-            restore_nrpt,
-            snapshot: local_snap,
-        })
+    crate::cli::restore_available_backup(&state.store, backup_id, restore_nrpt)
         .await
-        .map_err(|e| e.to_string())?
-        {
-            ServiceResponse::ApplyResult { outcome } => Ok(outcome),
-            ServiceResponse::Error { message } => Err(message),
-            other => Err(format!("Unexpected service reply: {other:?}")),
-        }
-    } else {
-        let res = run_elevated_plan_async(ElevatedPlan::RestoreBackup {
-            backup_id,
-            restore_nrpt,
-            snapshot: local_snap,
-        })
-        .await?;
-        if !res.ok {
-            return Err(res.message);
-        }
-        res.apply_outcome
-            .ok_or_else(|| "Missing restore outcome".to_string())
-    }
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

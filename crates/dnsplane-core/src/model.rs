@@ -195,11 +195,16 @@ pub struct AdapterDnsSnapshot {
     pub is_vpn: bool,
     pub ipv4_dhcp: bool,
     pub ipv4_dns: Vec<String>,
+    #[serde(default)]
+    pub ipv6_enabled: bool,
     pub ipv6_dhcp: bool,
     pub ipv6_dns: Vec<String>,
     /// Per-interface DohFlags keyed by DNS IP (IPv4 or IPv6).
     #[serde(default)]
     pub doh_flags: HashMap<String, u64>,
+    /// Effective per-interface DoH URLs at capture time. Absent in older backups.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doh_templates: Option<HashMap<String, String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

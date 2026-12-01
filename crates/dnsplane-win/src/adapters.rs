@@ -310,7 +310,7 @@ fn enumerate_active_adapters() -> Result<(Vec<AdapterDnsSnapshot>, Option<String
                 }
 
                 let (ipv4_dhcp, ipv6_dhcp) = read_adapter_dhcp_dns_state(&guid);
-                let doh_flags = crate::doh::read_interface_doh_flags(&guid);
+                let (doh_flags, templates) = crate::doh::read_interface_doh_settings(&guid);
 
                 out.push(AdapterDnsSnapshot {
                     interface_guid: guid,
@@ -320,9 +320,11 @@ fn enumerate_active_adapters() -> Result<(Vec<AdapterDnsSnapshot>, Option<String
                     is_vpn,
                     ipv4_dhcp,
                     ipv4_dns,
+                    ipv6_enabled: unsafe { a.Anonymous2.Flags } & windows_sys::Win32::NetworkManagement::IpHelper::IP_ADAPTER_IPV6_ENABLED != 0,
                     ipv6_dhcp,
                     ipv6_dns,
                     doh_flags,
+                    doh_templates: Some(templates),
                 });
             }
         }
@@ -411,9 +413,11 @@ mod tests {
             is_vpn: false,
             ipv4_dhcp: false,
             ipv4_dns: vec!["37.221.93.128".to_string()],
+            ipv6_enabled: true,
             ipv6_dhcp: true,
             ipv6_dns: vec!["2001:db8::53".to_string()],
             doh_flags: HashMap::new(),
+            doh_templates: None,
         };
         let leak = detect_ipv6_leak(&[snap], &[]);
         assert!(leak.has_leak_risk);

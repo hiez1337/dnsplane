@@ -1,5 +1,5 @@
 use crate::adapters::inspect_network_overview;
-use crate::doh::{clear_interface_doh_flags, configure_win11_doh_server, flush_dns_cache, inspect_doh_summary};
+use crate::doh::{clear_doh_family, configure_win11_doh_server, flush_dns_cache, inspect_doh_summary};
 use crate::nrpt::{audit_nrpt_rules, clean_flagged_nrpt_rules, restore_nrpt_rules};
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
@@ -7,7 +7,7 @@ use dnsplane_core::model::{AdapterDnsSnapshot, BackupSnapshot, ResolverProfile, 
 use dnsplane_core::store::ConfigStore;
 use dnsplane_probe::BootstrapResolver;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::net::IpAddr;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
@@ -127,8 +127,13 @@ pub async fn execute_apply_request(store: &ConfigStore, req: &ApplyRequest) -> R
         bail!("resolver '{}' has no valid IPv4 addresses to configure", req.profile.id);
     }
 
-    let target_v6: Vec<String> = if is_loopback_override || !req.enable_ipv6 {
+    if is_loopback_override && !req.enable_ipv6 && targets.iter().any(|a| a.ipv6_enabled) {
+        bail!("Active IPv6 adapter requires a listening IPv6 split proxy. Retry startup.");
+    }
+    let target_v6: Vec<String> = if !req.enable_ipv6 {
         vec![]
+    } else if is_loopback_override {
+        vec!["::1".into()]
     } else {
         req.profile.ipv6.clone()
     };
@@ -139,7 +144,7 @@ pub async fn execute_apply_request(store: &ConfigStore, req: &ApplyRequest) -> R
                 .to_string(),
         );
     }
-    if target_v6.is_empty() && overview.ipv6_leak.has_leak_risk && !is_loopback_override {
+    if target_v6.is_empty() && overview.ipv6_leak.has_leak_risk {
         warnings.push(overview.ipv6_leak.detail_en.clone());
     }
 
@@ -157,7 +162,7 @@ pub async fn execute_apply_request(store: &ConfigStore, req: &ApplyRequest) -> R
             is_vpn: a.is_vpn,
             previous_ipv4: a.ipv4_dns.clone(),
             target_ipv4: target_v4.clone(),
-            target_ipv6: target_v6.clone(),
+            target_ipv6: if a.ipv6_enabled { target_v6.clone() } else { vec![] },
             doh_template: if is_loopback_override {
                 None
             } else {
@@ -186,41 +191,44 @@ pub async fn execute_apply_request(store: &ConfigStore, req: &ApplyRequest) -> R
     } else {
         format!("pre-switch-{}", req.profile.id)
     };
+    for adapter in &targets { check_saved_templates(adapter)?; }
     let backup = store.save_backup(BackupSnapshot {
         id: String::new(),
         label,
         created_at: Utc::now(),
-        adapters: overview.adapters.clone(),
+        adapters: targets.clone(),
         nrpt_rules: nrpt_audit.rules,
     })?;
 
     // 2. Apply DNS + DoH per adapter
-    let adapter_static_v6: HashMap<&str, bool> = targets
-        .iter()
-        .map(|a| (a.interface_guid.as_str(), !a.ipv6_dhcp))
-        .collect();
-
-    for act in &actions {
-        clear_interface_doh_flags(&act.interface_guid);
-        set_adapter_dns_netsh(&act.adapter_name, "ipv4", &act.target_ipv4)?;
-        if !act.target_ipv6.is_empty() {
-            let _ = set_adapter_dns_netsh(&act.adapter_name, "ipv6", &act.target_ipv6);
-        } else if adapter_static_v6
-            .get(act.interface_guid.as_str())
-            .copied()
-            .unwrap_or(false)
-        {
-            let _ = reset_adapter_dns_dhcp(&act.adapter_name, "ipv6");
-        }
-        if let Some(ref tpl) = act.doh_template
-            && overview.windows.supports_native_doh
-        {
-            for ip in &act.target_ipv4 {
-                configure_win11_doh_server(&act.interface_guid, ip, tpl, req.encrypted_only)?;
+    for (index, act) in actions.iter().enumerate() {
+        let apply = || -> Result<()> {
+            set_adapter_dns_netsh(&act.adapter_name, "ipv4", &act.target_ipv4)?;
+            clear_doh_family(&act.interface_guid, r"DohInterfaceSettings\Doh")?;
+            if !act.target_ipv6.is_empty() {
+                set_adapter_dns_netsh(&act.adapter_name, "ipv6", &act.target_ipv6)?;
+                clear_doh_family(&act.interface_guid, r"DohInterfaceSettings\Doh6")?;
             }
-            for ip6 in &act.target_ipv6 {
-                let _ = configure_win11_doh_server(&act.interface_guid, ip6, tpl, req.encrypted_only);
+            if let Some(ref tpl) = act.doh_template
+                && overview.windows.supports_native_doh
+            {
+                for ip in &act.target_ipv4 {
+                    configure_win11_doh_server(&act.interface_guid, ip, tpl, req.encrypted_only)?;
+                }
+                for ip6 in &act.target_ipv6 {
+                    configure_win11_doh_server(&act.interface_guid, ip6, tpl, req.encrypted_only)?;
+                }
             }
+            Ok(())
+        };
+        if let Err(error) = apply() {
+            if is_loopback_override {
+                let mut rollback = backup.clone();
+                rollback.adapters = targets[..=index].to_vec();
+                execute_restore_backup_snapshot(&rollback, false)
+                    .with_context(|| format!("Split-DNS setup failed ({error}). Rollback failed. Backup {}", backup.id))?;
+            }
+            return Err(error.context(format!("Could not apply DNS settings. Backup {}", backup.id)));
         }
     }
 
@@ -279,18 +287,21 @@ pub fn execute_panic_reset(store: &ConfigStore, dry_run: bool) -> Result<ApplyOu
         });
     }
 
+    for adapter in overview.adapters.iter().filter(|a| !a.is_vpn) {
+        check_saved_templates(adapter)?;
+    }
     let backup = store.save_backup(BackupSnapshot {
         id: String::new(),
         label: "pre-panic-reset".to_string(),
         created_at: Utc::now(),
-        adapters: overview.adapters.clone(),
+        adapters: overview.adapters.into_iter().filter(|adapter| !adapter.is_vpn).collect(),
         nrpt_rules: nrpt_audit.rules,
     })?;
 
     for act in &actions {
         reset_adapter_dns_dhcp(&act.adapter_name, "ipv4")?;
         let _ = reset_adapter_dns_dhcp(&act.adapter_name, "ipv6");
-        clear_interface_doh_flags(&act.interface_guid);
+        clear_doh_family(&act.interface_guid, "DohInterfaceSettings")?;
     }
     let _ = flush_dns_cache();
 
@@ -303,6 +314,31 @@ pub fn execute_panic_reset(store: &ConfigStore, dry_run: bool) -> Result<ApplyOu
         warnings: vec![],
         error: None,
     })
+}
+
+fn check_saved_templates(adapter: &AdapterDnsSnapshot) -> Result<()> {
+    if let Some(templates) = &adapter.doh_templates {
+        for ip in adapter.doh_flags.keys() {
+            if !templates.contains_key(ip) {
+                bail!(
+                    "Cannot restore the DoH template for {ip} on {}",
+                    adapter.name
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn restore_template<'a>(
+    adapter: &'a AdapterDnsSnapshot,
+    ip: &str,
+    registered: &HashMap<&str, &'a str>,
+) -> Option<&'a str> {
+    match &adapter.doh_templates {
+        Some(saved) => saved.get(ip).map(String::as_str),
+        None => registered.get(ip).copied(),
+    }
 }
 
 pub fn execute_restore_backup(
@@ -319,9 +355,12 @@ pub fn execute_restore_backup_snapshot(
     restore_nrpt: bool,
 ) -> Result<ApplyOutcome> {
     let doh_sum = inspect_doh_summary();
-    let active_guids: HashSet<String> = inspect_network_overview(&doh_sum.registered_ipv6_ips)
-        .map(|o| o.adapters.into_iter().map(|a| a.interface_guid).collect())
-        .unwrap_or_default();
+    let network = inspect_network_overview(&doh_sum.registered_ipv6_ips)?;
+    let active: HashMap<_, _> = network
+        .adapters
+        .iter()
+        .map(|a| (a.interface_guid.to_ascii_lowercase(), a))
+        .collect();
     let template_by_ip: HashMap<&str, &str> = doh_sum
         .entries
         .iter()
@@ -329,40 +368,46 @@ pub fn execute_restore_backup_snapshot(
         .collect();
     let supports_native_doh = crate::adapters::inspect_windows_version().supports_native_doh;
 
-    let mut actions = Vec::new();
-    for a in &snap.adapters {
-        if a.is_vpn && !active_guids.contains(&a.interface_guid) {
+    let mut warnings = Vec::new();
+    for adapter in &snap.adapters {
+        if !active.contains_key(&adapter.interface_guid.to_ascii_lowercase()) {
             continue;
         }
-        clear_interface_doh_flags(&a.interface_guid);
-
+        if supports_native_doh && !adapter.doh_flags.is_empty() {
+            check_saved_templates(adapter)?;
+            if adapter.doh_templates.is_none() {
+                warnings.push(format!("Legacy backup for {} has no DoH URLs. Using currently registered templates where available.", adapter.name));
+            }
+        }
+    }
+    let mut actions = Vec::new();
+    for a in &snap.adapters {
+        let Some(current) = active.get(&a.interface_guid.to_ascii_lowercase()) else {
+            warnings.push(format!("Skipped disconnected adapter: {}", a.name));
+            continue;
+        };
         if a.ipv4_dhcp || a.ipv4_dns.is_empty() {
-            reset_adapter_dns_dhcp(&a.name, "ipv4")?;
+            reset_adapter_dns_dhcp(&current.name, "ipv4")?;
         } else {
-            set_adapter_dns_netsh(&a.name, "ipv4", &a.ipv4_dns)?;
+            set_adapter_dns_netsh(&current.name, "ipv4", &a.ipv4_dns)?;
         }
-        if a.ipv6_dhcp || a.ipv6_dns.is_empty() {
-            let _ = reset_adapter_dns_dhcp(&a.name, "ipv6");
-        } else {
-            let _ = set_adapter_dns_netsh(&a.name, "ipv6", &a.ipv6_dns);
+        if current.ipv6_enabled {
+            if a.ipv6_dhcp || a.ipv6_dns.is_empty() {
+                reset_adapter_dns_dhcp(&current.name, "ipv6")?;
+            } else {
+                set_adapter_dns_netsh(&current.name, "ipv6", &a.ipv6_dns)?;
+            }
         }
+        clear_doh_family(&current.interface_guid, "DohInterfaceSettings")?;
 
         let mut restored_tpl: Option<String> = None;
         let mut restored_flags: Option<u64> = None;
         if supports_native_doh && !a.doh_flags.is_empty() {
-            for ip in a.ipv4_dns.iter().chain(a.ipv6_dns.iter()) {
-                if let Some(&flags) = a.doh_flags.get(ip)
-                    && let Some(&tpl) = template_by_ip.get(ip.as_str())
-                {
-                    let encrypted_only = flags >= crate::doh::DOH_FLAG_ENCRYPTED_ONLY;
-                    let _ = configure_win11_doh_server(
-                        &a.interface_guid,
-                        ip,
-                        tpl,
-                        encrypted_only,
-                    );
+            for (ip, &flags) in &a.doh_flags {
+                if let Some(tpl) = restore_template(a, ip, &template_by_ip) {
+                    crate::doh::configure_interface_doh(&current.interface_guid, ip, tpl, flags)?;
                     if restored_tpl.is_none() {
-                        restored_tpl = Some(tpl.to_string());
+                        restored_tpl = Some(tpl.to_owned());
                         restored_flags = Some(flags);
                     }
                 }
@@ -389,7 +434,7 @@ pub fn execute_restore_backup_snapshot(
         });
     }
     if restore_nrpt && !snap.nrpt_rules.is_empty() {
-        let _ = restore_nrpt_rules(&snap.nrpt_rules);
+        restore_nrpt_rules(&snap.nrpt_rules)?;
     }
     let _ = flush_dns_cache();
 
@@ -399,7 +444,7 @@ pub fn execute_restore_backup_snapshot(
         backup_id: Some(snap.id.clone()),
         nrpt_cleaned: 0,
         actions,
-        warnings: vec![],
+        warnings,
         error: None,
     })
 }
@@ -430,7 +475,7 @@ fn set_adapter_dns_netsh(adapter_name: &str, family: &str, servers: &[String]) -
     }
 
     for (idx, secondary) in servers.iter().skip(1).enumerate() {
-        let _ = Command::new("netsh")
+        let result = Command::new("netsh")
             .args([
                 "interface",
                 family,
@@ -442,7 +487,10 @@ fn set_adapter_dns_netsh(adapter_name: &str, family: &str, servers: &[String]) -
                 "validate=no",
             ])
             .creation_flags(CREATE_NO_WINDOW)
-            .output();
+            .output()?;
+        if !result.status.success() {
+            bail!("Failed to add {family} DNS server {secondary} on {adapter_name}: {}", result.status);
+        }
     }
     Ok(())
 }
@@ -467,4 +515,30 @@ fn reset_adapter_dns_dhcp(adapter_name: &str, family: &str) -> Result<()> {
         bail!("netsh dhcp reset failed on '{adapter_name}': {stdout} {stderr}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backup_templates_survive_profile_changes_on_the_same_ip() {
+        let ip = "45.90.28.0";
+        let previous = "https://dns.nextdns.io/aaaaaa";
+        let current = "https://dns.nextdns.io/bbbbbb";
+        let legacy = serde_json::json!({
+            "interfaceGuid": "adapter", "interfaceIndex": 1, "name": "test", "description": "",
+            "isVpn": false, "ipv4Dhcp": false, "ipv4Dns": [ip], "ipv6Dhcp": true, "ipv6Dns": [],
+            "dohFlags": {(ip): 9}
+        });
+        let mut adapter: AdapterDnsSnapshot = serde_json::from_value(legacy).unwrap();
+        let registered = HashMap::from([(ip, current)]);
+        assert_eq!(restore_template(&adapter, ip, &registered), Some(current));
+        adapter.doh_templates = Some(HashMap::from([(ip.into(), previous.into())]));
+        let copy = serde_json::from_slice(&serde_json::to_vec(&adapter).unwrap()).unwrap();
+        assert_eq!(restore_template(&copy, ip, &registered), Some(previous));
+        assert!(check_saved_templates(&copy).is_ok());
+        adapter.doh_templates = Some(HashMap::new());
+        assert!(check_saved_templates(&adapter).is_err());
+    }
 }

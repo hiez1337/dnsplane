@@ -99,9 +99,11 @@ export interface AdapterDnsSnapshot {
   isVpn: boolean;
   ipv4Dhcp: boolean;
   ipv4Dns: string[];
+  ipv6Enabled?: boolean;
   ipv6Dhcp: boolean;
   ipv6Dns: string[];
   dohFlags: Record<string, number>;
+  dohTemplates?: Record<string, string>;
 }
 
 export interface NrptRuleSnapshot {

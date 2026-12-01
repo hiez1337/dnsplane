@@ -15,7 +15,6 @@ use dnsplane_win::{
     run_elevated_apply_plan, send_service_command, uninstall_service,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -205,6 +204,73 @@ pub struct ElevatedResult {
     pub message: String,
     pub apply_outcome: Option<ApplyOutcome>,
     pub nrpt_cleaned: Option<usize>,
+}
+
+pub async fn available_backups(store: &ConfigStore) -> Result<Vec<BackupSnapshot>> {
+    let mut list = store.list_backups()?;
+    let service = query_service_status();
+    if service.running || service.pipe_reachable {
+        match send_service_command(&ServiceCommand::ListBackups).await? {
+            ServiceResponse::BackupList { backups } => {
+                for mut backup in backups {
+                    backup.id = format!("service:{}", backup.id);
+                    list.push(backup);
+                }
+            }
+            ServiceResponse::Error { message }
+                if message.contains("unknown variant") && message.contains("list-backups") => {}
+            ServiceResponse::Error { message } => bail!(message),
+            response => bail!("Unexpected backup list response: {response:?}"),
+        }
+    }
+    list.sort_by_key(|b| std::cmp::Reverse(b.created_at));
+    Ok(list)
+}
+
+pub async fn restore_available_backup(
+    store: &ConfigStore,
+    backup_id: String,
+    restore_nrpt: bool,
+) -> Result<ApplyOutcome> {
+    use dnsplane_win::pipe_ipc::RestoreBackupRequest;
+
+    let service_id = backup_id.strip_prefix("service:");
+    if service_id.is_none() {
+        match store.load_backup(&backup_id) {
+            Ok(snapshot) if is_elevated() => {
+                return execute_restore_backup_snapshot(&snapshot, restore_nrpt);
+            }
+            Ok(snapshot) => {
+                let plan = ElevatedPlan::RestoreBackup {
+                    backup_id,
+                    restore_nrpt,
+                    snapshot: Some(snapshot),
+                };
+                let result: ElevatedResult = tokio::task::spawn_blocking(move || {
+                    run_elevated_apply_plan(&plan, Duration::from_secs(30))
+                })
+                .await??;
+                if !result.ok {
+                    bail!(result.message);
+                }
+                return result.apply_outcome.context("Missing restore outcome");
+            }
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let command = ServiceCommand::RestoreBackup(RestoreBackupRequest {
+        backup_id: service_id.unwrap_or(&backup_id).to_owned(),
+        restore_nrpt,
+    });
+    match send_service_command(&command).await? {
+        ServiceResponse::ApplyResult { outcome } => Ok(outcome),
+        ServiceResponse::Error { message } => bail!(message),
+        response => bail!("Unexpected restore response: {response:?}"),
+    }
 }
 
 pub async fn run_internal_apply(plan_path: PathBuf, result_path: PathBuf) -> Result<()> {
@@ -549,16 +615,14 @@ pub async fn run_cli_command(cmd: Commands) -> Result<()> {
             }
             "clean" => {
                 let doh = inspect_doh_summary();
-                if let Ok(overview) = inspect_network_overview(&doh.registered_ipv6_ips) {
-                    let audit = audit_nrpt_rules();
-                    let _ = store.save_backup(BackupSnapshot {
-                        id: String::new(),
-                        label: "pre-nrpt-clean".to_string(),
-                        created_at: chrono::Utc::now(),
-                        adapters: overview.adapters,
-                        nrpt_rules: audit.rules,
-                    });
-                }
+                let overview = inspect_network_overview(&doh.registered_ipv6_ips)?;
+                store.save_backup(BackupSnapshot {
+                    id: String::new(),
+                    label: "pre-nrpt-clean".into(),
+                    created_at: chrono::Utc::now(),
+                    adapters: overview.adapters,
+                    nrpt_rules: audit_nrpt_rules().rules,
+                }).context("Could not save backup before NRPT cleanup")?;
                 let removed = if is_elevated() {
                     clean_flagged_nrpt_rules()?
                 } else if is_service_pipe_reachable() {
@@ -590,19 +654,7 @@ pub async fn run_cli_command(cmd: Commands) -> Result<()> {
             json,
         } => match action.to_ascii_lowercase().as_str() {
             "list" => {
-                let mut list = store.list_backups()?;
-                if is_service_pipe_reachable()
-                    && let Ok(ServiceResponse::BackupList { backups }) =
-                        send_service_command(&ServiceCommand::ListBackups).await
-                {
-                    let mut seen: HashSet<String> = list.iter().map(|b| b.id.clone()).collect();
-                    for b in backups {
-                        if seen.insert(b.id.clone()) {
-                            list.push(b);
-                        }
-                    }
-                    list.sort_by_key(|b| std::cmp::Reverse(b.created_at));
-                }
+                let list = available_backups(&store).await?;
                 if json {
                     println!("{}", serde_json::to_string_pretty(&list)?);
                 } else {
@@ -613,43 +665,12 @@ pub async fn run_cli_command(cmd: Commands) -> Result<()> {
             }
             "restore" => {
                 let backup_id = id.context("--id <backup_id> is required for restore")?;
-                let local_snap = store.load_backup(&backup_id).ok();
-                let outcome = if is_elevated() {
-                    if let Some(ref snap) = local_snap {
-                        execute_restore_backup_snapshot(snap, restore_nrpt)?
-                    } else {
-                        execute_restore_backup(&store, &backup_id, restore_nrpt)?
-                    }
-                } else if is_service_pipe_reachable() {
-                    match send_service_command(&ServiceCommand::RestoreBackup {
-                        backup_id,
-                        restore_nrpt,
-                        snapshot: local_snap,
-                    })
-                    .await?
-                    {
-                        ServiceResponse::ApplyResult { outcome } => outcome,
-                        ServiceResponse::Error { message } => bail!(message),
-                        other => bail!("unexpected service response: {other:?}"),
-                    }
-                } else {
-                    let res: ElevatedResult = run_elevated_apply_plan(
-                        &ElevatedPlan::RestoreBackup {
-                            backup_id,
-                            restore_nrpt,
-                            snapshot: local_snap,
-                        },
-                        Duration::from_secs(30),
-                    )?;
-                    if !res.ok {
-                        bail!(res.message);
-                    }
-                    res.apply_outcome.context("missing restore outcome")?
-                };
+                let outcome = restore_available_backup(&store, backup_id, restore_nrpt).await?;
                 if json {
                     println!("{}", serde_json::to_string_pretty(&outcome)?);
                 } else {
                     println!("Restored backup ({} adapter(s)).", outcome.actions.len());
+                    for warning in outcome.warnings { eprintln!("{warning}"); }
                 }
             }
             other => bail!("unknown backups action '{other}' (expected list | restore)"),

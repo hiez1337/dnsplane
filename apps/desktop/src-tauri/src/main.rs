@@ -8,7 +8,7 @@ use clap::Parser;
 use cli::{Cli, run_cli_command, run_internal_apply};
 use commands::AppState;
 use dnsplane_core::store::ConfigStore;
-use parking_lot::Mutex;
+use tokio::sync::Mutex;
 use std::sync::Arc;
 use tauri::{Emitter, Manager, WindowEvent};
 
@@ -69,8 +69,8 @@ fn main() {
     tauri::Builder::default()
         .manage(AppState {
             store,
-            captive_pause_backup_id: Arc::new(Mutex::new(None)),
-            captive_pause_prev_resolver_id: Arc::new(Mutex::new(None)),
+            captive_pause: Arc::new(Mutex::new(None)),
+            save_rules_lock: Mutex::new(()),
         })
         .setup(|app| {
             let _ = tray::setup_tray(app.handle());

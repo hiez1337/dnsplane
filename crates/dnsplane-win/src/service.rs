@@ -4,12 +4,12 @@ use crate::nrpt::clean_flagged_nrpt_rules;
 use crate::pipe_ipc::{ServiceCommand, ServiceResponse, create_secure_pipe_server};
 use crate::switcher::{
     ApplyRequest, execute_apply_request, execute_panic_reset, execute_restore_backup,
-    execute_restore_backup_snapshot,
 };
 use anyhow::{Context, Result};
 use dnsplane_core::model::{ResolverCategory, ResolverProfile, TargetMode, TrustTier};
 use dnsplane_core::store::ConfigStore;
-use dnsplane_proxy::{ProxyConfig, ProxyHandle, pick_free_loopback_ip, start_split_proxy};
+use dnsplane_proxy::{ProxyConfig, ProxyHandle, pick_free_loopback_ip};
+use dnsplane_proxy::server::start_split_proxy_with_loopback_v6;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
@@ -200,9 +200,11 @@ fn run_service_runtime() -> Result<()> {
         .enable_all()
         .build()?;
 
+    let profile = std::env::var_os("LOCALAPPDATA")
+        .filter(|p| !p.is_empty())
+        .context("LocalSystem profile is unavailable")?;
+    let store = ConfigStore::new(std::path::PathBuf::from(profile).join("DNSPlane"))?;
     rt.block_on(async move {
-        let store = ConfigStore::new(ConfigStore::default_app_dir())
-            .unwrap_or_else(|_| ConfigStore::new(std::env::temp_dir().join("DNSPlane")).expect("temp store"));
         let active_proxy: ActiveProxySlot = Arc::new(Mutex::new(None));
         let mut stop_rx_loop = stop_rx;
 
@@ -369,9 +371,13 @@ async fn dispatch_service_command(
                 }
             };
             let doh_sum = inspect_doh_summary();
-            let lan_gw = inspect_network_overview(&doh_sum.registered_ipv6_ips)
-                .ok()
-                .and_then(|o| o.default_gateway_ipv4)
+            let network = match inspect_network_overview(&doh_sum.registered_ipv6_ips) {
+                Ok(network) => network,
+                Err(error) => return ServiceResponse::Error { message: error.to_string() },
+            };
+            let listen_v6 = crate::switcher::select_target_adapters(&network.adapters, TargetMode::Auto)
+                .iter().any(|adapter| adapter.ipv6_enabled);
+            let lan_gw = network.default_gateway_ipv4
                 .and_then(|ip| ip.parse::<IpAddr>().ok())
                 .map(|ip| SocketAddr::new(ip, 53));
 
@@ -386,7 +392,7 @@ async fn dispatch_service_command(
                 upstream_timeout_ms: 1500,
             };
 
-            let handle = match start_split_proxy(cfg).await {
+            let handle = match start_split_proxy_with_loopback_v6(cfg, listen_v6).await {
                 Ok(h) => h,
                 Err(e) => {
                     return ServiceResponse::Error {
@@ -420,7 +426,7 @@ async fn dispatch_service_command(
                 profile: dummy_profile,
                 target_mode: TargetMode::Auto,
                 encrypted_only: false,
-                enable_ipv6: false,
+                enable_ipv6: listen_v6,
                 clean_nrpt: false,
                 dry_run: false,
                 override_loopback_ipv4: Some(lb_ip.to_string()),
@@ -465,12 +471,16 @@ async fn dispatch_service_command(
             }
         }
         ServiceCommand::StopSplitProxy => {
-            let prev = active_proxy.lock().take();
-            if let Some((handle, backup_id)) = prev {
+            let mut slot = active_proxy.lock();
+            if let Some((_, Some(id))) = slot.as_ref()
+                && let Err(error) = execute_restore_backup(store, id, false)
+            {
+                return ServiceResponse::Error {
+                    message: format!("Could not restore DNS from {id}. Proxy is still running: {error}"),
+                };
+            }
+            if let Some((handle, _)) = slot.take() {
                 handle.stop();
-                if let Some(bid) = backup_id {
-                    let _ = execute_restore_backup(store, &bid, false);
-                }
             }
             ServiceResponse::ProxyStatus { stats: None }
         }
@@ -493,21 +503,20 @@ async fn dispatch_service_command(
             }
         }
         ServiceCommand::ListBackups => match store.list_backups() {
-            Ok(backups) => ServiceResponse::BackupList { backups },
+            Ok(mut backups) => {
+                for backup in &mut backups {
+                    for adapter in &mut backup.adapters {
+                        adapter.doh_templates = None;
+                    }
+                }
+                ServiceResponse::BackupList { backups }
+            }
             Err(e) => ServiceResponse::Error {
                 message: e.to_string(),
             },
         },
-        ServiceCommand::RestoreBackup {
-            backup_id,
-            restore_nrpt,
-            snapshot,
-        } => {
-            let res = if let Some(ref snap) = snapshot {
-                execute_restore_backup_snapshot(snap, restore_nrpt)
-            } else {
-                execute_restore_backup(store, &backup_id, restore_nrpt)
-            };
+        ServiceCommand::RestoreBackup(request) => {
+            let res = execute_restore_backup(store, &request.backup_id, request.restore_nrpt);
             match res {
                 Ok(outcome) => ServiceResponse::ApplyResult { outcome },
                 Err(e) => ServiceResponse::Error {

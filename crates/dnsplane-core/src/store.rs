@@ -134,14 +134,10 @@ impl ConfigStore {
                 .collect();
             let trimmed = safe_label.trim_matches('-');
             let label_part = if trimmed.is_empty() { "snapshot" } else { trimmed };
-            let base_id = format!("dns-backup-{stamp}-{label_part}");
-            if self.backups_dir().join(format!("{base_id}.json")).exists() {
-                let suffix = &uuid::Uuid::new_v4().simple().to_string()[..4];
-                snapshot.id = format!("{base_id}-{suffix}");
-            } else {
-                snapshot.id = base_id;
-            }
-        } else if snapshot.id.contains('/') || snapshot.id.contains('\\') || snapshot.id.contains("..") {
+            // Distinct names even when concurrent service tasks save the same label.
+            let nonce = uuid::Uuid::new_v4().simple();
+            snapshot.id = format!("dns-backup-{stamp}-{nonce}-{label_part}");
+        } else if snapshot.id.contains('/') || snapshot.id.contains('\\') || snapshot.id.contains("..") || snapshot.id.contains(':') {
             anyhow::bail!("invalid backup id");
         }
         let path = self.backups_dir().join(format!("{}.json", snapshot.id));
@@ -165,7 +161,7 @@ impl ConfigStore {
     }
 
     pub fn load_backup(&self, id: &str) -> Result<BackupSnapshot> {
-        if id.contains('/') || id.contains('\\') || id.contains("..") {
+        if id.contains('/') || id.contains('\\') || id.contains("..") || id.contains(':') {
             anyhow::bail!("invalid backup id");
         }
         let path = self.backups_dir().join(format!("{id}.json"));

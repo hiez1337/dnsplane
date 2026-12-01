@@ -23,6 +23,7 @@ interface SplitDnsViewProps {
   rules: SplitDnsRule[];
   queryLog: QueryLogPayload;
   onSaveRules: (rules: SplitDnsRule[]) => Promise<void>;
+  onSaveError: (message: string) => void;
   onStartProxy: () => Promise<void>;
   onStopProxy: () => Promise<void>;
   onToggleLogPause: (paused: boolean) => Promise<void>;
@@ -45,6 +46,7 @@ export const SplitDnsView: React.FC<SplitDnsViewProps> = ({
   rules,
   queryLog,
   onSaveRules,
+  onSaveError,
   onStartProxy,
   onStopProxy,
   onToggleLogPause,
@@ -120,6 +122,8 @@ export const SplitDnsView: React.FC<SplitDnsViewProps> = ({
         Object.fromEntries(normalized.map((r) => [r.id, r.domains.join(", ")]))
       );
       setDirty(false);
+    } catch (error) {
+      onSaveError(String(error));
     } finally {
       setSaving(false);
     }

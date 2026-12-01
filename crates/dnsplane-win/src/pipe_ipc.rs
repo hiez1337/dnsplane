@@ -48,12 +48,14 @@ pub enum ServiceCommand {
     CleanNrpt,
     PanicReset,
     ListBackups,
-    RestoreBackup {
-        backup_id: String,
-        restore_nrpt: bool,
-        #[serde(default)]
-        snapshot: Option<BackupSnapshot>,
-    },
+    RestoreBackup(RestoreBackupRequest),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreBackupRequest {
+    pub backup_id: String,
+    pub restore_nrpt: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -198,29 +200,11 @@ mod tests {
         .unwrap();
         assert!(matches!(
             restore_none,
-            ServiceCommand::RestoreBackup { snapshot: None, .. }
+            ServiceCommand::RestoreBackup(_)
         ));
-
-        let restore_some = ServiceCommand::RestoreBackup {
-            backup_id: "b2".to_string(),
-            restore_nrpt: true,
-            snapshot: Some(BackupSnapshot {
-                id: "b2".to_string(),
-                label: "snap".to_string(),
-                created_at: chrono::Utc::now(),
-                adapters: vec![],
-                nrpt_rules: vec![],
-            }),
-        };
-        let rsj = serde_json::to_string(&restore_some).unwrap();
-        assert!(matches!(
-            serde_json::from_str::<ServiceCommand>(&rsj).unwrap(),
-            ServiceCommand::RestoreBackup {
-                snapshot: Some(_),
-                restore_nrpt: true,
-                ..
-            }
-        ));
+        assert!(serde_json::from_str::<ServiceCommand>(
+            r#"{"cmd":"restore-backup","backup_id":"b1","restore_nrpt":true,"snapshot":{}}"#
+        ).is_err());
 
         let bl_resp = ServiceResponse::BackupList { backups: vec![] };
         let blj = serde_json::to_string(&bl_resp).unwrap();
