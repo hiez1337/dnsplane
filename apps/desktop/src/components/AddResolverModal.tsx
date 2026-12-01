@@ -18,6 +18,7 @@ export const AddResolverModal: React.FC<AddResolverModalProps> = ({
   t,
 }) => {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const programmaticCloseRef = useRef(false);
   const titleId = useId();
   const [provider, setProvider] = useState<PersonalProvider>("nextdns");
   const [endpointOrId, setEndpointOrId] = useState("");
@@ -33,14 +34,27 @@ export const AddResolverModal: React.FC<AddResolverModalProps> = ({
       setError(null);
       dlg.showModal();
     } else if (!open && dlg.open) {
+      programmaticCloseRef.current = true;
       dlg.close();
     }
+    return () => {
+      if (dlg.open) {
+        programmaticCloseRef.current = true;
+        dlg.close();
+      }
+    };
   }, [open]);
 
   useEffect(() => {
     const dlg = dialogRef.current;
     if (!dlg) return;
-    const onNativeClose = () => onClose();
+    const onNativeClose = () => {
+      if (programmaticCloseRef.current) {
+        programmaticCloseRef.current = false;
+        return;
+      }
+      onClose();
+    };
     dlg.addEventListener("close", onNativeClose);
     const onBackdropClick = (event: MouseEvent) => {
       if ("closedBy" in HTMLDialogElement.prototype) return;

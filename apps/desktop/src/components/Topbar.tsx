@@ -71,10 +71,10 @@ export const Topbar: React.FC<TopbarProps> = ({
         backgroundColor: "var(--topbar-bg)",
         borderBottom: "1px solid var(--border-subtle)",
       }}
-      className="dp-titlebar-drag flex items-center justify-between gap-3 px-4 shrink-0"
+      className="flex items-center justify-between gap-3 px-4 shrink-0"
     >
       {/* Left: Command palette trigger & compact mode telemetry */}
-      <div className="dp-titlebar-nodrag flex items-center gap-2.5 min-w-0">
+      <div className="flex items-center gap-2.5 min-w-0">
         <button type="button" className="dp-btn dp-btn-ghost w-7.5 h-7.5 p-0" aria-expanded={!compact}
           onClick={onToggleSidebar} title={t.nav.toggle} aria-label={t.nav.toggle}>
           <PanelLeft size={16} />
@@ -117,7 +117,7 @@ export const Topbar: React.FC<TopbarProps> = ({
       </div>
 
       {/* Right: Quick safety controls, locale/theme, native window buttons */}
-      <div className="dp-titlebar-nodrag flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5">
         <button
           type="button"
           onClick={onToggleCaptivePause}

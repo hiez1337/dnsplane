@@ -37,11 +37,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 }) => {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const programmaticCloseRef = useRef(false);
   const titleId = useId();
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
 
-  // Sync open state with native <dialog>.showModal() + fallback for browsers without closedby
+  // Sync open state with native <dialog>.showModal() + StrictMode-safe cleanup
   useEffect(() => {
     const dlg = dialogRef.current;
     if (!dlg) return;
@@ -51,14 +52,27 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       dlg.showModal();
       requestAnimationFrame(() => inputRef.current?.focus());
     } else if (!open && dlg.open) {
+      programmaticCloseRef.current = true;
       dlg.close();
     }
+    return () => {
+      if (dlg.open) {
+        programmaticCloseRef.current = true;
+        dlg.close();
+      }
+    };
   }, [open]);
 
   useEffect(() => {
     const dlg = dialogRef.current;
     if (!dlg) return;
-    const onNativeClose = () => onClose();
+    const onNativeClose = () => {
+      if (programmaticCloseRef.current) {
+        programmaticCloseRef.current = false;
+        return;
+      }
+      onClose();
+    };
     dlg.addEventListener("close", onNativeClose);
 
     // Fallback for browsers without <dialog closedby="any">
