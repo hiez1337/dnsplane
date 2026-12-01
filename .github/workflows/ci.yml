@@ -43,6 +43,21 @@ jobs:
           pnpm build
 
       - name: Rust test & strict clippy
+        id: rust
         run: |
           cargo test --workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Verify DNS replies over IPv6 loopback (UDP and TCP)
+        env:
+          DNSPLANE_REQUIRE_IPV6_LOOPBACK: '1'
+        run: cargo test --locked -p dnsplane-proxy --lib server::tests::ipv6_loopback_serves_dns_or_rejects_unusable_transport -- --exact --nocapture
+
+      - name: Verify LocalSystem and user backup restores on Windows
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          cargo build --locked -p dnsplane
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./.github/tests/service-restore.ps1 -Executable ./target/debug/dnsplane.exe -DisposableMachine

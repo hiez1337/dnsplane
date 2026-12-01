@@ -780,6 +780,10 @@ mod tests {
             .await;
             if !udp_ok || !tcp_ok {
                 assert!(
+                    std::env::var_os("DNSPLANE_REQUIRE_IPV6_LOOPBACK").is_none(),
+                    "IPv6 loopback required for this run: reference UDP={udp_ok}, TCP={tcp_ok}"
+                );
+                assert!(
                     started
                         .err()
                         .is_some_and(|e| e.to_string().contains("IPv6 loopback is unavailable"))
