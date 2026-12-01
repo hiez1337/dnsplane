@@ -1,92 +1,92 @@
-# 🌐 DNSPlane
+# DNSPlane
 
 <div align="center">
-  <img src="apps/desktop/src-tauri/icons/128x128.png" width="68" height="68" alt="DNSPlane icon" />
+  <img src="apps/desktop/src-tauri/icons/128x128.png" width="68" height="68" alt="Иконка DNSPlane" />
 
-  <p><strong>Encrypted DoH switcher, Split-DNS proxy, and end-to-end network diagnostics for Windows 10 &amp; 11.</strong></p>
+  <p><strong>Переключатель шифрованного DoH, локальный Split-DNS прокси и сквозная диагностика сети для Windows 10 и 11.</strong></p>
 
-  <img src="docs/screenshots/workspace.png" width="100%" alt="DNSPlane Workspace Overview (Dark Theme, Demo Data)" />
+  <img src="docs/screenshots/workspace.png" width="100%" alt="Обзор рабочей области DNSPlane (тёмная тема, демонстрационные данные)" />
 
   <br />
   <br />
 
-  [![Download](https://img.shields.io/badge/Download-Windows_x64_ZIP-1b4ed8?logo=windows11&logoColor=white)](https://github.com/hiez1337/dnsplane/releases/latest)
-  [![Release](https://img.shields.io/github/v/release/hiez1337/dnsplane?label=Release&color=346bf1)](https://github.com/hiez1337/dnsplane/releases/latest)
+  [![Скачать](https://img.shields.io/badge/Скачать-Windows_x64_ZIP-1b4ed8?logo=windows11&logoColor=white)](https://github.com/hiez1337/dnsplane/releases/latest)
+  [![Релиз](https://img.shields.io/github/v/release/hiez1337/dnsplane?label=Release&color=346bf1)](https://github.com/hiez1337/dnsplane/releases/latest)
   [![Tauri](https://img.shields.io/badge/Tauri-2.5-24C8DB?logo=tauri&logoColor=white)](https://v2.tauri.app/)
   [![React](https://img.shields.io/badge/React-19.1-61DAFB?logo=react&logoColor=black)](https://react.dev/)
   [![Rust](https://img.shields.io/badge/Rust-Edition_2024-DEA584?logo=rust&logoColor=black)](https://www.rust-lang.org/)
   [![Windows CI](https://github.com/hiez1337/dnsplane/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hiez1337/dnsplane/actions/workflows/ci.yml)
-  [![License](https://img.shields.io/badge/License-MIT-555.svg)](LICENSE)
+  [![Лицензия](https://img.shields.io/badge/License-MIT-555.svg)](LICENSE)
 
   <br />
 
-  **🇬🇧 English** · [🇷🇺 Русский](README.ru.md) · [📋 Resolver Catalog](catalog/resolvers.v1.json) · [📦 Latest Release](https://github.com/hiez1337/dnsplane/releases/latest)
+  **Русский** · [English](README.en.md) · [Каталог резолверов](catalog/resolvers.v1.json) · [Последний релиз](https://github.com/hiez1337/dnsplane/releases/latest)
 </div>
 
 ---
 
-## 📖 Overview
+## Обзор проекта
 
-**DNSPlane** is a lightweight desktop app and CLI utility for configuring encrypted **DNS over HTTPS (DoH)** on Windows without background bloat.
+DNSPlane — лёгкое десктопное приложение и CLI-утилита для настройки шифрованного DNS over HTTPS (DoH) в Windows без лишних фоновых процессов.
 
-- **Windows 11 Native DoH:** Writes `DohFlags` and encrypted templates directly to Windows adapters—once applied, you can exit the app completely.
-- **Split-DNS Local Proxy:** Optional local Windows Service (`127.0.0.53:53` / `127.0.0.1` / `::1`) for domain-level routing, `AAAA` suppression, `HTTPS`/`SVCB` (QUIC) stripping, and Windows 10 support.
-- **35 Curated Offline Resolvers + Personal Endpoints:** Built-in catalog with trust-tier labels, parallel latency testing, and custom **NextDNS**, **AdGuard Private**, and **Control D** support.
-- **End-to-End Diagnostics:** Verifies the full **DoH → IP → strict TLS SNI → HTTP** path, audits browser Secure DNS settings (Chrome, Edge, Yandex Browser, Brave, Vivaldi, Opera / GX, Chromium, Firefox, Zen), and checks Wi-Fi Captive Portals.
-- **Safety First:** Full **Dry-Run Preview** before applying, automatic snapshots of adapter DNS & Windows **NRPT** policies, **5-minute Captive Portal pause**, and one-click **Panic DHCP Reset** that preserves active VPN routes.
+- Системный DoH в Windows 11 записывает `DohFlags` и зашифрованные шаблоны напрямую в параметры адаптеров Windows. После применения программу можно закрыть.
+- Локальный Split-DNS прокси работает как опциональная служба Windows (`127.0.0.53:53` / `127.0.0.1` / `::1`). Он нужен для маршрутизации по доменам, подавления `AAAA`, вырезания `HTTPS`/`SVCB` (QUIC) и поддержки Windows 10.
+- Встроенный офлайн-каталог содержит 35 проверенных резолверов с уровнями доверия и параллельным замером задержек. Можно добавить и свои персональные адреса NextDNS, AdGuard Private и Control D.
+- Сквозная диагностика проверяет полный путь DoH → IP → строгий TLS SNI → HTTP, делает read-only аудит Secure DNS в браузерах (Chrome, Edge, Яндекс Браузер, Brave, Vivaldi, Opera / GX, Chromium, Firefox, Zen) и проверяет Captive Portal.
+- До любых изменений доступен режим «Предпросмотр» (Dry-Run). Программа автоматически сохраняет бэкапы DNS и правил Windows NRPT, поддерживает паузу на 5 минут для Wi-Fi и кнопку «Сброс DHCP», которая сохраняет маршруты активного VPN.
 
 <details>
-<summary>🖼️ More screenshots — Light theme catalog, Split-DNS routing, and E2E diagnostics</summary>
+<summary>Дополнительные скриншоты: светлая тема каталога, Split-DNS и E2E-диагностика</summary>
 
 <br />
 
-**Resolver Catalog (Light Theme, Demo Data)**
-![DNSPlane Resolver Catalog in Light Theme](docs/screenshots/catalog.png)
+Каталог резолверов (светлая тема, демонстрационные данные)
+![Каталог резолверов DNSPlane в светлой теме](docs/screenshots/catalog.png)
 
-**Split-DNS Routing & RAM-Only Query Log**
-![DNSPlane Split-DNS View](docs/screenshots/split-dns.png)
+Маршрутизация Split-DNS и журнал запросов в памяти
+![Раздел Split-DNS в DNSPlane](docs/screenshots/split-dns.png)
 
-**End-to-End DoH → TLS → HTTP Diagnostics**
-![DNSPlane Diagnostics View](docs/screenshots/diagnostics.png)
+Сквозная диагностика DoH → TLS → HTTP
+![Раздел Диагностика в DNSPlane](docs/screenshots/diagnostics.png)
 
 </details>
 
 ---
 
-## ⚡ DNS Modes
+## Режимы DNS
 
-| | OS Native DoH (Windows 11) | Split-DNS Proxy (Windows 10 & 11) |
+| | Системный DoH (Windows 11) | Split-DNS прокси (Windows 10 и 11) |
 | :--- | :--- | :--- |
-| **Background process** | None required after applying | Optional local Windows Service |
-| **Routing scope** | System-wide per-adapter DNS + `DohFlags = 9` / `1` | Per-domain rules + local LAN bypass |
-| **Hardening** | Native Windows DoH template registration | Upstream DoH with `1.5s` failover, `AAAA` & `HTTPS`/`SVCB` filters |
-| **VPN & IPv6** | Auto-targets active VPN adapter (or physical if off); Panic Reset preserves VPN; IPv6 leak audit | Needs local UDP/TCP access to `::1` on IPv6-enabled adapters |
+| **Фоновый процесс** | Не требуется после применения | Опциональная служба Windows |
+| **Область действия** | Системный DNS адаптеров + `DohFlags = 9` / `1` | Маршрутизация по доменам + обход LAN |
+| **Фильтрация и откат** | Нативные DoH-шаблоны Windows | Failover `1.5 с`, фильтры `AAAA` и `HTTPS`/`SVCB` |
+| **VPN и IPv6** | Автовыбор активного VPN-адаптера (или физического без VPN); Сброс DHCP не трогает VPN; аудит IPv6 | На адаптерах с IPv6 нужен локальный доступ к `::1` по UDP/TCP |
 
-> Press **Ctrl+K** anywhere in the app to jump between views, switch resolvers, run probes, or reset to DHCP.
+> В любом окне работает `Ctrl+K` — через это меню можно быстро перейти к нужному разделу, переключить резолвер, запустить проверку или сбросить настройки в DHCP.
 
 ---
 
-## 🏗️ Workspace Architecture
+## Архитектура проекта
 
 ```text
 dnsplane/
 ├── catalog/
-│   └── resolvers.v1.json       # 35 curated offline DoH/DoT profiles + trust tiers
+│   └── resolvers.v1.json       # 35 проверенных DoH/DoT профилей с уровнями доверия
 ├── crates/
-│   ├── dnsplane-core/          # Catalog schema, settings, split-DNS rules, validation
-│   ├── dnsplane-probe/         # Parallel DoH latency matrix & E2E DNS -> TLS -> HTTP probe
-│   ├── dnsplane-proxy/         # Local encrypted Split-DNS proxy & RAM-only ring-buffer log
-│   └── dnsplane-win/           # Windows adapters, Native DoH registry, NRPT, NCSI & Service IPC
+│   ├── dnsplane-core/          # Схема каталога, настройки, правила Split-DNS и валидация
+│   ├── dnsplane-probe/         # Параллельный бенчмарк DoH и E2E-проверка DNS -> TLS -> HTTP
+│   ├── dnsplane-proxy/         # Локальный шифрованный Split-DNS прокси и журнал в RAM
+│   └── dnsplane-win/           # Адаптеры Windows, реестр Native DoH, NRPT, NCSI и служба
 └── apps/desktop/
-    ├── src/                    # React 19 + TypeScript + Tailwind CSS v4 + Lucide icons
-    └── src-tauri/              # Tauri 2 desktop host, tray icon & Clap CLI entrypoint
+    ├── src/                    # React 19 + TypeScript + Tailwind CSS v4 + иконки Lucide
+    └── src-tauri/              # Хост Tauri 2, иконка в трее и CLI на базе Clap
 ```
 
 ---
 
-## ⌨️ Command Line (CLI)
+## Командная строка (CLI)
 
-The portable `dnsplane.exe` binary includes a full CLI with `--json` output and `--dry-run` previews:
+Портативный `dnsplane.exe` работает и из командной строки, поддерживает вывод в `--json` и предпросмотр `--dry-run`:
 
 ```powershell
 .\dnsplane.exe status --json
@@ -105,15 +105,15 @@ The portable `dnsplane.exe` binary includes a full CLI with `--json` output and 
 
 ---
 
-## 🚀 Quick Start & Build
+## Быстрый старт и сборка
 
-### Portable Release
-1. Download the `windows-x64` ZIP archive and `SHA256SUMS.txt` from the [Latest Release](https://github.com/hiez1337/dnsplane/releases/latest).
-2. Extract the archive and run `dnsplane.exe`.
-3. Open **Resolvers**, click **Dry-Run** (eye icon) to preview adapter changes, then click **Apply**.
+### Портативная версия
+1. Скачайте ZIP-архив `windows-x64` и файл контрольных сумм `SHA256SUMS.txt` из [последнего релиза](https://github.com/hiez1337/dnsplane/releases/latest).
+2. Распакуйте архив и запустите `dnsplane.exe`.
+3. В разделе «Резолверы» нажмите «Предпросмотр» (иконка глаза), проверьте целевые адаптеры и нажмите «Применить».
 
-### Build from Source
-Requirements: **Rust (stable MSVC + Windows SDK)**, **Node.js 22+**, **pnpm**, and **Microsoft Edge WebView2**.
+### Сборка из исходников
+Потребуются Rust (stable MSVC + Windows SDK), Node.js 22+, pnpm и Microsoft Edge WebView2.
 
 ```powershell
 cd apps/desktop
@@ -129,14 +129,16 @@ cargo build --release --locked -p dnsplane
 
 ---
 
-## 🔒 Privacy & Attribution
+## Приватность и вдохновение
 
-- **RAM-only query log:** The Split-DNS proxy keeps at most **500 entries in memory**, with instant pause and clear controls—nothing is written to disk.
-- **Provider trust transparency:** Your selected DNS provider receives routed queries. Some *AI & Dev* profiles act as **third-party SNI proxies**; review their trust badges before routing sensitive domains.
-- **UI inspiration:** Monochrome layout and palette inspired by [T3 Code](https://github.com/pingdotgg/t3code) (independent project, not affiliated).
+Split-DNS прокси держит журнал запросов только в RAM: это кольцевой буфер максимум на 500 записей, который можно поставить на паузу или очистить. На диск запросы не пишутся.
+
+Выбранный DNS-сервер получает направленные ему запросы. В категории *AI и Dev* используются сторонние SNI-прокси, поэтому перед их выбором проверьте бейдж доверия в каталоге.
+
+Монохромный стиль и цветовая палитра интерфейса вдохновлены [T3 Code](https://github.com/pingdotgg/t3code). DNSPlane — независимый проект и не связан с его авторами.
 
 ---
 
 <div align="center">
-  <sub>Licensed under the <a href="LICENSE">MIT License</a> · Built for Windows 10 &amp; 11</sub>
+  <sub>Распространяется под лицензией <a href="LICENSE">MIT</a> · Создано для Windows 10 и 11</sub>
 </div>
