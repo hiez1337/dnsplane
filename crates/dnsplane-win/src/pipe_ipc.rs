@@ -1,10 +1,11 @@
 use crate::switcher::{ApplyOutcome, ApplyRequest};
 use anyhow::{Context, Result, bail};
-use dnsplane_core::model::{ResolverProfile, SplitDnsRule};
+use dnsplane_core::model::{BackupSnapshot, ResolverProfile, SplitDnsRule};
 use dnsplane_proxy::{ProxyStats, QueryEvent};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions};
 use windows_sys::Win32::Foundation::LocalFree;
@@ -36,10 +37,23 @@ pub enum ServiceCommand {
         fallback_upstream_ids: Vec<String>,
         bypass_lan: bool,
     },
+    ReloadSplitRules {
+        resolvers: Vec<ResolverProfile>,
+        rules: Vec<SplitDnsRule>,
+        default_upstream_id: String,
+        fallback_upstream_ids: Vec<String>,
+        bypass_lan: bool,
+    },
     StopSplitProxy,
     CleanNrpt,
     PanicReset,
-    RestoreBackup { backup_id: String, restore_nrpt: bool },
+    ListBackups,
+    RestoreBackup {
+        backup_id: String,
+        restore_nrpt: bool,
+        #[serde(default)]
+        snapshot: Option<BackupSnapshot>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -49,6 +63,7 @@ pub enum ServiceResponse {
     ProxyStatus { stats: Option<ProxyStats> },
     QueryLog { events: Vec<QueryEvent>, paused: bool },
     ApplyResult { outcome: ApplyOutcome },
+    BackupList { backups: Vec<BackupSnapshot> },
     NrptCleaned { removed: usize },
     Ok { message: String },
     Error { message: String },
@@ -99,9 +114,28 @@ pub fn is_service_pipe_reachable() -> bool {
 }
 
 pub async fn send_service_command(cmd: &ServiceCommand) -> Result<ServiceResponse> {
-    let mut client = ClientOptions::new()
-        .open(PIPE_NAME)
-        .context("DNSPlane background service is not running")?;
+    let mut client = None;
+    let mut last_err = None;
+    for attempt in 0..5 {
+        match ClientOptions::new().open(PIPE_NAME) {
+            Ok(c) => {
+                client = Some(c);
+                break;
+            }
+            Err(e) if e.raw_os_error() == Some(231) && attempt < 4 => {
+                last_err = Some(e);
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+            Err(e) => {
+                return Err(e).context("DNSPlane background service is not running");
+            }
+        }
+    }
+    let mut client = client.ok_or_else(|| {
+        last_err
+            .map(anyhow::Error::from)
+            .unwrap_or_else(|| anyhow::anyhow!("DNSPlane background service pipe busy"))
+    })?;
 
     let mut payload = serde_json::to_string(cmd)?;
     payload.push('\n');
@@ -110,7 +144,9 @@ pub async fn send_service_command(cmd: &ServiceCommand) -> Result<ServiceRespons
 
     let mut reader = BufReader::new(client);
     let mut line = String::new();
-    reader.read_line(&mut line).await?;
+    tokio::time::timeout(Duration::from_secs(30), reader.read_line(&mut line))
+        .await
+        .context("timed out waiting for DNSPlane service response")??;
     if line.trim().is_empty() {
         bail!("empty response from DNSPlane service");
     }
@@ -135,5 +171,62 @@ mod tests {
         let rj = serde_json::to_string(&resp).unwrap();
         let rback: ServiceResponse = serde_json::from_str(&rj).unwrap();
         assert!(matches!(rback, ServiceResponse::Pong { .. }));
+
+        let list_cmd = ServiceCommand::ListBackups;
+        let lj = serde_json::to_string(&list_cmd).unwrap();
+        assert!(matches!(
+            serde_json::from_str::<ServiceCommand>(&lj).unwrap(),
+            ServiceCommand::ListBackups
+        ));
+
+        let reload_cmd = ServiceCommand::ReloadSplitRules {
+            resolvers: vec![],
+            rules: vec![],
+            default_upstream_id: "cloudflare".to_string(),
+            fallback_upstream_ids: vec![],
+            bypass_lan: true,
+        };
+        let rlj = serde_json::to_string(&reload_cmd).unwrap();
+        assert!(matches!(
+            serde_json::from_str::<ServiceCommand>(&rlj).unwrap(),
+            ServiceCommand::ReloadSplitRules { bypass_lan: true, .. }
+        ));
+
+        let restore_none: ServiceCommand = serde_json::from_str(
+            r#"{"cmd":"restore-backup","backup_id":"b1","restore_nrpt":false}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            restore_none,
+            ServiceCommand::RestoreBackup { snapshot: None, .. }
+        ));
+
+        let restore_some = ServiceCommand::RestoreBackup {
+            backup_id: "b2".to_string(),
+            restore_nrpt: true,
+            snapshot: Some(BackupSnapshot {
+                id: "b2".to_string(),
+                label: "snap".to_string(),
+                created_at: chrono::Utc::now(),
+                adapters: vec![],
+                nrpt_rules: vec![],
+            }),
+        };
+        let rsj = serde_json::to_string(&restore_some).unwrap();
+        assert!(matches!(
+            serde_json::from_str::<ServiceCommand>(&rsj).unwrap(),
+            ServiceCommand::RestoreBackup {
+                snapshot: Some(_),
+                restore_nrpt: true,
+                ..
+            }
+        ));
+
+        let bl_resp = ServiceResponse::BackupList { backups: vec![] };
+        let blj = serde_json::to_string(&bl_resp).unwrap();
+        assert!(matches!(
+            serde_json::from_str::<ServiceResponse>(&blj).unwrap(),
+            ServiceResponse::BackupList { .. }
+        ));
     }
 }

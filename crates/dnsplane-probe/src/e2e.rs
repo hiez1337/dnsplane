@@ -111,6 +111,48 @@ pub struct CaptivePortalStatus {
     pub detail: String,
 }
 
+pub fn answer_sinkhole_ips() -> HashSet<String> {
+    excluded_sinkhole_ips()
+        .into_iter()
+        .filter(|e| e.label != "GeoHide Relay")
+        .map(|e| e.ip)
+        .collect()
+}
+
+pub async fn resolve_candidate_doh_ips(
+    resolver: &ResolverProfile,
+    bootstrap: &BootstrapResolver,
+) -> Vec<Option<IpAddr>> {
+    let host = Url::parse(&resolver.doh_url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string));
+
+    if let Some(ref h) = host {
+        let mut ips: Vec<IpAddr> = if resolver.dynamic_bootstrap {
+            bootstrap
+                .resolve_host(h, &resolver.ipv4)
+                .await
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        for raw in &resolver.ipv4 {
+            if let Ok(ip) = raw.parse::<IpAddr>()
+                && !ips.contains(&ip)
+            {
+                ips.push(ip);
+            }
+        }
+        if ips.is_empty() {
+            vec![None]
+        } else {
+            ips.into_iter().take(3).map(Some).collect()
+        }
+    } else {
+        vec![None]
+    }
+}
+
 pub async fn run_availability_matrix(
     resolvers: &[ResolverProfile],
     vpn_active: bool,
@@ -121,12 +163,7 @@ pub async fn run_availability_matrix(
     let bootstrap = Arc::new(BootstrapResolver::new());
     let sem = Arc::new(Semaphore::new(12));
     let timeout = Duration::from_secs(timeout_secs.clamp(2, 10));
-    let excluded: Arc<HashSet<String>> = Arc::new(
-        excluded_sinkhole_ips()
-            .into_iter()
-            .map(|e| e.ip)
-            .collect(),
-    );
+    let excluded: Arc<HashSet<String>> = Arc::new(answer_sinkhole_ips());
 
     let mut handles = Vec::with_capacity(resolvers.len());
     for r in resolvers {
@@ -165,34 +202,7 @@ async fn probe_single_availability(
     excluded: &HashSet<String>,
     timeout: Duration,
 ) -> AvailabilityEntry {
-    let host = Url::parse(&resolver.doh_url)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_string));
-
-    let candidate_ips: Vec<Option<IpAddr>> = if let Some(ref h) = host {
-        let mut ips: Vec<IpAddr> = if resolver.dynamic_bootstrap {
-            bootstrap
-                .resolve_host(h, &resolver.ipv4)
-                .await
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        for raw in &resolver.ipv4 {
-            if let Ok(ip) = raw.parse::<IpAddr>()
-                && !ips.contains(&ip)
-            {
-                ips.push(ip);
-            }
-        }
-        if ips.is_empty() {
-            vec![None]
-        } else {
-            ips.into_iter().take(3).map(Some).collect()
-        }
-    } else {
-        vec![None]
-    };
+    let candidate_ips = resolve_candidate_doh_ips(resolver, bootstrap).await;
 
     let test_domain = if resolver.category == ResolverCategory::AiAccess {
         "gemini.google.com"
@@ -341,25 +351,9 @@ pub async fn run_deep_probe(
     let started = Instant::now();
     let bootstrap = Arc::new(BootstrapResolver::new());
     let timeout = Duration::from_secs(timeout_secs.clamp(2, 10));
-    let excluded: Arc<HashSet<String>> = Arc::new(
-        excluded_sinkhole_ips()
-            .into_iter()
-            .map(|e| e.ip)
-            .collect(),
-    );
+    let excluded: Arc<HashSet<String>> = Arc::new(answer_sinkhole_ips());
 
-    let doh_host = Url::parse(&resolver.doh_url)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_string));
-    let pinned_ip = if let Some(ref h) = doh_host {
-        if resolver.dynamic_bootstrap {
-            bootstrap.resolve_host(h, &resolver.ipv4).await.ok().and_then(|v| v.into_iter().next())
-        } else {
-            resolver.ipv4.first().and_then(|s| s.parse::<IpAddr>().ok())
-        }
-    } else {
-        None
-    };
+    let candidate_ips = Arc::new(resolve_candidate_doh_ips(resolver, &bootstrap).await);
 
     let target_list: Vec<String> = if domains.is_empty() {
         DEFAULT_E2E_DOMAINS.iter().map(|s| (*s).to_string()).collect()
@@ -371,8 +365,9 @@ pub async fn run_deep_probe(
     for dom in target_list {
         let doh_url = resolver.doh_url.clone();
         let excl = Arc::clone(&excluded);
+        let cands = Arc::clone(&candidate_ips);
         handles.push(tokio::spawn(async move {
-            probe_domain_e2e(&doh_url, pinned_ip, &dom, &excl, timeout).await
+            probe_domain_e2e(&doh_url, &cands, &dom, &excl, timeout).await
         }));
     }
 
@@ -397,9 +392,39 @@ pub async fn run_deep_probe(
     }
 }
 
+fn format_error_chain(err: &(dyn std::error::Error + 'static)) -> String {
+    let mut parts = vec![err.to_string()];
+    let mut cur = err.source();
+    while let Some(src) = cur {
+        parts.push(src.to_string());
+        cur = src.source();
+    }
+    parts.join(": ")
+}
+
+fn classify_tls_error_str(is_timeout: bool, err_chain: &str) -> DomainVerdict {
+    let low = err_chain.to_ascii_lowercase();
+    if is_timeout || low.contains("timed out") || low.contains("timeout") {
+        DomainVerdict::Timeout
+    } else if low.contains("certificate")
+        || low.contains("invalidpeer")
+        || low.contains("cert")
+        || low.contains("unknown issuer")
+        || low.contains("self signed")
+        || low.contains("untrusted")
+        || low.contains("name mismatch")
+        || low.contains("wrong host")
+        || low.contains("0x800b01")
+    {
+        DomainVerdict::CertMismatch
+    } else {
+        DomainVerdict::TlsReset
+    }
+}
+
 async fn probe_domain_e2e(
     doh_url: &str,
-    pinned_doh_ip: Option<IpAddr>,
+    candidate_doh_ips: &[Option<IpAddr>],
     domain: &str,
     excluded: &HashSet<String>,
     timeout: Duration,
@@ -421,15 +446,36 @@ async fn probe_domain_e2e(
     };
     let q_aaaa = build_query(0x2222, domain, QTYPE_AAAA).ok();
 
-    let a_res = query_doh_raw(doh_url, &q_a, pinned_doh_ip, timeout).await;
-    let aaaa_ips: Vec<String> = match q_aaaa {
-        Some(qa) => match query_doh_raw(doh_url, &qa, pinned_doh_ip, timeout).await {
+    let per_try_timeout = if candidate_doh_ips.len() > 1 {
+        timeout.min(Duration::from_secs(2))
+    } else {
+        timeout
+    };
+
+    let mut a_res: Option<Result<crate::doh::DohQueryOutcome, anyhow::Error>> = None;
+    let mut used_doh_ip: Option<IpAddr> = None;
+    for &cand_ip in candidate_doh_ips {
+        match query_doh_raw(doh_url, &q_a, cand_ip, per_try_timeout).await {
+            Ok(outcome) => {
+                used_doh_ip = outcome.used_ip;
+                a_res = Some(Ok(outcome));
+                break;
+            }
+            Err(e) => {
+                a_res = Some(Err(e));
+            }
+        }
+    }
+
+    let a_res = a_res.unwrap_or_else(|| Err(anyhow::anyhow!("no candidate DoH endpoints")));
+    let aaaa_ips: Vec<String> = match (a_res.is_ok(), q_aaaa) {
+        (true, Some(qa)) => match query_doh_raw(doh_url, &qa, used_doh_ip, per_try_timeout).await {
             Ok(o) => parse_response(&o.wire_response)
                 .map(|p| p.aaaa_records.into_iter().map(|ip| ip.to_string()).collect())
                 .unwrap_or_default(),
             Err(_) => vec![],
         },
-        None => vec![],
+        _ => vec![],
     };
 
     let (dns_ms, ipv4s) = match a_res {
@@ -496,6 +542,7 @@ async fn probe_domain_e2e(
 
     // Try direct-IP strict WebPKI TLS + HTTPS HEAD across up to 2 returned IPv4s.
     let mut last_err = String::new();
+    let mut last_is_timeout = false;
     for target_ip in ipv4s.iter().take(2) {
         let client = match reqwest::Client::builder()
             .resolve(domain, SocketAddr::new(IpAddr::V4(*target_ip), 443))
@@ -507,7 +554,8 @@ async fn probe_domain_e2e(
         {
             Ok(c) => c,
             Err(e) => {
-                last_err = e.to_string();
+                last_is_timeout = e.is_timeout();
+                last_err = format_error_chain(&e);
                 continue;
             }
         };
@@ -535,19 +583,13 @@ async fn probe_domain_e2e(
                 };
             }
             Err(e) => {
-                last_err = e.to_string();
+                last_is_timeout = e.is_timeout();
+                last_err = format_error_chain(&e);
             }
         }
     }
 
-    let low = last_err.to_ascii_lowercase();
-    let verdict = if low.contains("certificate") || low.contains("invalidpeer") || low.contains("cert") {
-        DomainVerdict::CertMismatch
-    } else if low.contains("timed out") || low.contains("timeout") {
-        DomainVerdict::Timeout
-    } else {
-        DomainVerdict::TlsReset
-    };
+    let verdict = classify_tls_error_str(last_is_timeout, &last_err);
 
     DeepDomainResult {
         domain: domain.to_string(),
@@ -621,5 +663,42 @@ pub async fn check_captive_portal() -> CaptivePortalStatus {
             redirect_url: None,
             detail: e.to_string(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn answer_sinkhole_ips_excludes_geohide_relay_target_ip() {
+        let ips = answer_sinkhole_ips();
+        assert!(ips.contains("0.0.0.0"));
+        assert!(ips.contains("111.88.96.54"));
+        assert!(!ips.contains("159.194.200.33"));
+    }
+
+    #[test]
+    fn classifies_tls_error_chains_accurately() {
+        assert_eq!(
+            classify_tls_error_str(false, "error sending request: The certificate's CN name does not match (0x800b010f)"),
+            DomainVerdict::CertMismatch
+        );
+        assert_eq!(
+            classify_tls_error_str(false, "schannel: SEC_E_UNTRUSTED_ROOT unknown issuer"),
+            DomainVerdict::CertMismatch
+        );
+        assert_eq!(
+            classify_tls_error_str(true, "client error (Connect): connection error"),
+            DomainVerdict::Timeout
+        );
+        assert_eq!(
+            classify_tls_error_str(false, "operation timed out"),
+            DomainVerdict::Timeout
+        );
+        assert_eq!(
+            classify_tls_error_str(false, "connection reset by peer"),
+            DomainVerdict::TlsReset
+        );
     }
 }

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AlertCircle,
   Pause,
@@ -51,8 +51,18 @@ export const SplitDnsView: React.FC<SplitDnsViewProps> = ({
   onClearLog,
 }) => {
   const [draft, setDraft] = useState<SplitDnsRule[]>(rules);
+  const [domainText, setDomainText] = useState<Record<string, string>>(() =>
+    Object.fromEntries(rules.map((r) => [r.id, r.domains.join(", ")]))
+  );
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!dirty) {
+      setDraft(rules);
+      setDomainText(Object.fromEntries(rules.map((r) => [r.id, r.domains.join(", ")])));
+    }
+  }, [rules, dirty]);
 
   const proxyRunning = Boolean(status.proxyStats?.running);
 
@@ -62,10 +72,11 @@ export const SplitDnsView: React.FC<SplitDnsViewProps> = ({
   };
 
   const addRule = () => {
+    const newId = `rule-${Date.now()}`;
     setDraft((prev) => [
       ...prev,
       {
-        id: `rule-${Date.now()}`,
+        id: newId,
         name: "Custom Rule",
         enabled: true,
         domains: ["example.com"],
@@ -76,18 +87,38 @@ export const SplitDnsView: React.FC<SplitDnsViewProps> = ({
         builtin: false,
       },
     ]);
+    setDomainText((prev) => ({ ...prev, [newId]: "example.com" }));
     setDirty(true);
   };
 
   const removeRule = (idx: number) => {
+    const removed = draft[idx];
     setDraft((prev) => prev.filter((_, i) => i !== idx));
+    if (removed) {
+      setDomainText((prev) => {
+        const next = { ...prev };
+        delete next[removed.id];
+        return next;
+      });
+    }
     setDirty(true);
   };
 
   const handleSave = async () => {
     setSaving(true);
     try {
-      await onSaveRules(draft);
+      const normalized = draft.map((r) => ({
+        ...r,
+        domains: (domainText[r.id] ?? r.domains.join(", "))
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+      }));
+      await onSaveRules(normalized);
+      setDraft(normalized);
+      setDomainText(
+        Object.fromEntries(normalized.map((r) => [r.id, r.domains.join(", ")]))
+      );
       setDirty(false);
     } finally {
       setSaving(false);
@@ -263,15 +294,15 @@ export const SplitDnsView: React.FC<SplitDnsViewProps> = ({
               </div>
 
               <input
-                value={rule.domains.join(", ")}
-                onChange={(e) =>
-                  updateRule(idx, {
-                    domains: e.target.value
-                      .split(",")
-                      .map((s) => s.trim())
-                      .filter(Boolean),
-                  })
-                }
+                value={domainText[rule.id] ?? rule.domains.join(", ")}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setDomainText((prev) => ({ ...prev, [rule.id]: val }));
+                  setDirty(true);
+                }}
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
                 className="dp-input h-8 mono text-[12px]"
                 placeholder="gemini.google.com, openai.com, *.anthropic.com"
               />

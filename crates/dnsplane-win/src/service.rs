@@ -4,6 +4,7 @@ use crate::nrpt::clean_flagged_nrpt_rules;
 use crate::pipe_ipc::{ServiceCommand, ServiceResponse, create_secure_pipe_server};
 use crate::switcher::{
     ApplyRequest, execute_apply_request, execute_panic_reset, execute_restore_backup,
+    execute_restore_backup_snapshot,
 };
 use anyhow::{Context, Result};
 use dnsplane_core::model::{ResolverCategory, ResolverProfile, TargetMode, TrustTier};
@@ -344,10 +345,20 @@ async fn dispatch_service_command(
             fallback_upstream_ids,
             bypass_lan,
         } => {
-            // Stop previous instance if running
-            let prev = active_proxy.lock().take();
-            if let Some((h, _)) = prev {
-                h.stop();
+            {
+                let guard = active_proxy.lock();
+                if let Some((h, _)) = guard.as_ref() {
+                    h.reload_rules(
+                        resolvers,
+                        rules,
+                        default_upstream_id,
+                        fallback_upstream_ids,
+                        bypass_lan,
+                    );
+                    return ServiceResponse::ProxyStatus {
+                        stats: Some(h.stats()),
+                    };
+                }
             }
             let lb_ip = match pick_free_loopback_ip(53) {
                 Ok(ip) => ip,
@@ -430,6 +441,29 @@ async fn dispatch_service_command(
                 }
             }
         }
+        ServiceCommand::ReloadSplitRules {
+            resolvers,
+            rules,
+            default_upstream_id,
+            fallback_upstream_ids,
+            bypass_lan,
+        } => {
+            let guard = active_proxy.lock();
+            if let Some((h, _)) = guard.as_ref() {
+                h.reload_rules(
+                    resolvers,
+                    rules,
+                    default_upstream_id,
+                    fallback_upstream_ids,
+                    bypass_lan,
+                );
+                ServiceResponse::ProxyStatus {
+                    stats: Some(h.stats()),
+                }
+            } else {
+                ServiceResponse::ProxyStatus { stats: None }
+            }
+        }
         ServiceCommand::StopSplitProxy => {
             let prev = active_proxy.lock().take();
             if let Some((handle, backup_id)) = prev {
@@ -458,14 +492,28 @@ async fn dispatch_service_command(
                 },
             }
         }
-        ServiceCommand::RestoreBackup {
-            backup_id,
-            restore_nrpt,
-        } => match execute_restore_backup(store, &backup_id, restore_nrpt) {
-            Ok(outcome) => ServiceResponse::ApplyResult { outcome },
+        ServiceCommand::ListBackups => match store.list_backups() {
+            Ok(backups) => ServiceResponse::BackupList { backups },
             Err(e) => ServiceResponse::Error {
                 message: e.to_string(),
             },
         },
+        ServiceCommand::RestoreBackup {
+            backup_id,
+            restore_nrpt,
+            snapshot,
+        } => {
+            let res = if let Some(ref snap) = snapshot {
+                execute_restore_backup_snapshot(snap, restore_nrpt)
+            } else {
+                execute_restore_backup(store, &backup_id, restore_nrpt)
+            };
+            match res {
+                Ok(outcome) => ServiceResponse::ApplyResult { outcome },
+                Err(e) => ServiceResponse::Error {
+                    message: e.to_string(),
+                },
+            }
+        }
     }
 }

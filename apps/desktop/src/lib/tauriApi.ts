@@ -459,6 +459,27 @@ export const api = {
   runE2eProbe: async (resolverId: string, domains?: string[]): Promise<DeepProbeReport> => {
     if (isTauriRuntime()) return invoke("run_e2e_probe", { resolverId, domains });
     const prof = MOCK_CATALOG.resolvers.find((r) => r.id === resolverId);
+    if (domains && domains.length > 0) {
+      const customResults = domains.map((domain, idx) => ({
+        domain,
+        verdict: "ok" as const,
+        dnsMs: 18 + idx * 3,
+        tlsHttpsMs: 85 + idx * 7,
+        httpStatus: 200,
+        resolvedIpv4: prof?.ipv4.slice(0, 1) ?? ["93.184.216.34"],
+        resolvedIpv6: [],
+        detail: null,
+      }));
+      return {
+        resolverId,
+        resolverName: prof?.name ?? resolverId,
+        checkedAt: new Date().toISOString(),
+        durationMs: 240,
+        okCount: customResults.length,
+        totalCount: customResults.length,
+        domains: customResults,
+      };
+    }
     return {
       resolverId,
       resolverName: prof?.name ?? resolverId,

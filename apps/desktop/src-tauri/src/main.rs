@@ -70,6 +70,7 @@ fn main() {
         .manage(AppState {
             store,
             captive_pause_backup_id: Arc::new(Mutex::new(None)),
+            captive_pause_prev_resolver_id: Arc::new(Mutex::new(None)),
         })
         .setup(|app| {
             let _ = tray::setup_tray(app.handle());

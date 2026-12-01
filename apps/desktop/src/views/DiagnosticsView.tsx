@@ -17,7 +17,7 @@ interface DiagnosticsViewProps {
   onSelectResolverId: (id: string) => void;
   deepReport: DeepProbeReport | null;
   probingDeep: boolean;
-  onRunDeepProbe: (id: string) => void;
+  onRunDeepProbe: (id: string, domains?: string[]) => void;
   browsers: BrowserDnsFinding[];
   auditingBrowsers: boolean;
   onRunBrowserAudit: () => void;
@@ -102,12 +102,21 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({
               value={customDomains}
               onChange={(e) => setCustomDomains(e.target.value)}
               placeholder={t.diagnostics.extraDomainsPlaceholder}
-              className="dp-input h-8 w-52 text-[12px] mono hidden xl:block"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              className="dp-input h-8 w-52 text-[12px] mono block"
             />
             <button
               type="button"
               disabled={probingDeep}
-              onClick={() => onRunDeepProbe(selectedResolverId)}
+              onClick={() => {
+                const parsed = customDomains
+                  .split(/[,\s]+/)
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                onRunDeepProbe(selectedResolverId, parsed.length > 0 ? parsed : undefined);
+              }}
               className="dp-btn dp-btn-primary h-8"
             >
               <Activity size={13} className={probingDeep ? "animate-pulse" : ""} />

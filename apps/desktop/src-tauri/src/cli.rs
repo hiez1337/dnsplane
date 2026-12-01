@@ -1,20 +1,21 @@
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use dnsplane_core::catalog_sync::sync_catalog_from_url;
-use dnsplane_core::model::{ResolverCategory, TargetMode};
+use dnsplane_core::model::{BackupSnapshot, ResolverCategory, TargetMode};
 use dnsplane_core::store::ConfigStore;
 use dnsplane_probe::{
     ProbeGoal, audit_installed_browsers, check_captive_portal, run_availability_matrix,
     run_deep_probe,
 };
 use dnsplane_win::{
-    ApplyOutcome, ApplyRequest, audit_nrpt_rules, clean_flagged_nrpt_rules, execute_apply_request,
-    execute_panic_reset, execute_restore_backup, inspect_doh_summary, inspect_network_overview,
+    ApplyOutcome, ApplyRequest, ServiceCommand, ServiceResponse, audit_nrpt_rules,
+    clean_flagged_nrpt_rules, execute_apply_request, execute_panic_reset, execute_restore_backup,
+    execute_restore_backup_snapshot, inspect_doh_summary, inspect_network_overview,
     install_service, is_elevated, is_service_pipe_reachable, query_service_status,
-    run_elevated_apply_plan, send_service_command, uninstall_service, ServiceCommand,
-    ServiceResponse,
+    run_elevated_apply_plan, send_service_command, uninstall_service,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -187,7 +188,12 @@ pub enum ElevatedPlan {
     Apply { request: ApplyRequest },
     PanicReset,
     CleanNrpt,
-    RestoreBackup { backup_id: String, restore_nrpt: bool },
+    RestoreBackup {
+        backup_id: String,
+        restore_nrpt: bool,
+        #[serde(default)]
+        snapshot: Option<BackupSnapshot>,
+    },
     InstallService,
     UninstallService,
 }
@@ -253,20 +259,28 @@ pub async fn run_internal_apply(plan_path: PathBuf, result_path: PathBuf) -> Res
         ElevatedPlan::RestoreBackup {
             backup_id,
             restore_nrpt,
-        } => match execute_restore_backup(&store, &backup_id, restore_nrpt) {
-            Ok(outcome) => ElevatedResult {
-                ok: outcome.success,
-                message: "Backup restored".to_string(),
-                apply_outcome: Some(outcome),
-                nrpt_cleaned: None,
-            },
-            Err(e) => ElevatedResult {
-                ok: false,
-                message: e.to_string(),
-                apply_outcome: None,
-                nrpt_cleaned: None,
-            },
-        },
+            snapshot,
+        } => {
+            let outcome_res = if let Some(ref snap) = snapshot {
+                execute_restore_backup_snapshot(snap, restore_nrpt)
+            } else {
+                execute_restore_backup(&store, &backup_id, restore_nrpt)
+            };
+            match outcome_res {
+                Ok(outcome) => ElevatedResult {
+                    ok: outcome.success,
+                    message: "Backup restored".to_string(),
+                    apply_outcome: Some(outcome),
+                    nrpt_cleaned: None,
+                },
+                Err(e) => ElevatedResult {
+                    ok: false,
+                    message: e.to_string(),
+                    apply_outcome: None,
+                    nrpt_cleaned: None,
+                },
+            }
+        }
         ElevatedPlan::InstallService => match install_service() {
             Ok(()) => ElevatedResult {
                 ok: true,
@@ -534,6 +548,17 @@ pub async fn run_cli_command(cmd: Commands) -> Result<()> {
                 }
             }
             "clean" => {
+                let doh = inspect_doh_summary();
+                if let Ok(overview) = inspect_network_overview(&doh.registered_ipv6_ips) {
+                    let audit = audit_nrpt_rules();
+                    let _ = store.save_backup(BackupSnapshot {
+                        id: String::new(),
+                        label: "pre-nrpt-clean".to_string(),
+                        created_at: chrono::Utc::now(),
+                        adapters: overview.adapters,
+                        nrpt_rules: audit.rules,
+                    });
+                }
                 let removed = if is_elevated() {
                     clean_flagged_nrpt_rules()?
                 } else if is_service_pipe_reachable() {
@@ -565,7 +590,19 @@ pub async fn run_cli_command(cmd: Commands) -> Result<()> {
             json,
         } => match action.to_ascii_lowercase().as_str() {
             "list" => {
-                let list = store.list_backups()?;
+                let mut list = store.list_backups()?;
+                if is_service_pipe_reachable()
+                    && let Ok(ServiceResponse::BackupList { backups }) =
+                        send_service_command(&ServiceCommand::ListBackups).await
+                {
+                    let mut seen: HashSet<String> = list.iter().map(|b| b.id.clone()).collect();
+                    for b in backups {
+                        if seen.insert(b.id.clone()) {
+                            list.push(b);
+                        }
+                    }
+                    list.sort_by_key(|b| std::cmp::Reverse(b.created_at));
+                }
                 if json {
                     println!("{}", serde_json::to_string_pretty(&list)?);
                 } else {
@@ -576,13 +613,31 @@ pub async fn run_cli_command(cmd: Commands) -> Result<()> {
             }
             "restore" => {
                 let backup_id = id.context("--id <backup_id> is required for restore")?;
+                let local_snap = store.load_backup(&backup_id).ok();
                 let outcome = if is_elevated() {
-                    execute_restore_backup(&store, &backup_id, restore_nrpt)?
+                    if let Some(ref snap) = local_snap {
+                        execute_restore_backup_snapshot(snap, restore_nrpt)?
+                    } else {
+                        execute_restore_backup(&store, &backup_id, restore_nrpt)?
+                    }
+                } else if is_service_pipe_reachable() {
+                    match send_service_command(&ServiceCommand::RestoreBackup {
+                        backup_id,
+                        restore_nrpt,
+                        snapshot: local_snap,
+                    })
+                    .await?
+                    {
+                        ServiceResponse::ApplyResult { outcome } => outcome,
+                        ServiceResponse::Error { message } => bail!(message),
+                        other => bail!("unexpected service response: {other:?}"),
+                    }
                 } else {
                     let res: ElevatedResult = run_elevated_apply_plan(
                         &ElevatedPlan::RestoreBackup {
                             backup_id,
                             restore_nrpt,
+                            snapshot: local_snap,
                         },
                         Duration::from_secs(30),
                     )?;

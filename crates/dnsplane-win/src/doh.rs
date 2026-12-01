@@ -109,8 +109,8 @@ pub fn configure_win11_doh_server(
     encrypted_only: bool,
 ) -> Result<()> {
     let fallback_arg = if encrypted_only { "udpfallback=no" } else { "udpfallback=yes" };
-    // Register global template cleanly via netsh dns (no wmic, no PowerShell required).
-    let _ = Command::new("netsh")
+    // Register global template cleanly via netsh dns (fall back to `set encryption` if already registered).
+    let add_out = Command::new("netsh")
         .args([
             "dns",
             "add",
@@ -122,6 +122,20 @@ pub fn configure_win11_doh_server(
         ])
         .creation_flags(CREATE_NO_WINDOW)
         .output();
+    if !add_out.as_ref().is_ok_and(|o| o.status.success()) {
+        let _ = Command::new("netsh")
+            .args([
+                "dns",
+                "set",
+                "encryption",
+                &format!("server={server_ip}"),
+                &format!("dohtemplate={doh_template}"),
+                "autoupgrade=yes",
+                fallback_arg,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
 
     // Ensure WellKnownServers registry key exists as well.
     let wk_path = format!(r"{DOH_WELL_KNOWN_KEY}\{server_ip}");

@@ -19,6 +19,6 @@ pub use pipe_ipc::{PIPE_NAME, ServiceCommand, ServiceResponse, is_service_pipe_r
 pub use service::{SERVICE_NAME, ServiceInstallStatus, install_service, query_service_status, run_windows_service, uninstall_service};
 pub use switcher::{
     ApplyActionPlan, ApplyOutcome, ApplyRequest, execute_apply_request, execute_panic_reset,
-    execute_restore_backup,
+    execute_restore_backup, execute_restore_backup_snapshot,
 };
 pub use watcher::{NetworkChangeHandle, start_network_watcher};

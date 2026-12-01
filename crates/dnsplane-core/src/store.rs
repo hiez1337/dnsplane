@@ -132,7 +132,17 @@ impl ConfigStore {
                 .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' })
                 .take(28)
                 .collect();
-            snapshot.id = format!("dns-backup-{stamp}-{}", safe_label.trim_matches('-'));
+            let trimmed = safe_label.trim_matches('-');
+            let label_part = if trimmed.is_empty() { "snapshot" } else { trimmed };
+            let base_id = format!("dns-backup-{stamp}-{label_part}");
+            if self.backups_dir().join(format!("{base_id}.json")).exists() {
+                let suffix = &uuid::Uuid::new_v4().simple().to_string()[..4];
+                snapshot.id = format!("{base_id}-{suffix}");
+            } else {
+                snapshot.id = base_id;
+            }
+        } else if snapshot.id.contains('/') || snapshot.id.contains('\\') || snapshot.id.contains("..") {
+            anyhow::bail!("invalid backup id");
         }
         let path = self.backups_dir().join(format!("{}.json", snapshot.id));
         write_json_atomic(&path, &snapshot)?;
@@ -232,5 +242,54 @@ mod tests {
         assert_eq!(list.len(), 1);
         let loaded = store.load_backup(&saved.id).unwrap();
         assert_eq!(loaded.label, "pre-switch");
+    }
+
+    #[test]
+    fn save_backup_rejects_path_traversal_and_avoids_collisions() {
+        let dir = tempdir().unwrap();
+        let store = ConfigStore::new(dir.path().to_path_buf()).unwrap();
+
+        for bad_id in ["../escape", "sub/file", r"sub\file"] {
+            let res = store.save_backup(BackupSnapshot {
+                id: bad_id.to_string(),
+                label: "bad".to_string(),
+                created_at: Utc::now(),
+                adapters: vec![],
+                nrpt_rules: vec![],
+            });
+            assert!(res.is_err(), "expected error for backup id {bad_id}");
+        }
+
+        let non_ascii = store
+            .save_backup(BackupSnapshot {
+                id: String::new(),
+                label: "Бэкап системы".to_string(),
+                created_at: Utc::now(),
+                adapters: vec![],
+                nrpt_rules: vec![],
+            })
+            .unwrap();
+        assert!(non_ascii.id.ends_with("-snapshot"), "got {}", non_ascii.id);
+
+        let first = store
+            .save_backup(BackupSnapshot {
+                id: String::new(),
+                label: "same-second".to_string(),
+                created_at: Utc::now(),
+                adapters: vec![],
+                nrpt_rules: vec![],
+            })
+            .unwrap();
+        let second = store
+            .save_backup(BackupSnapshot {
+                id: String::new(),
+                label: "same-second".to_string(),
+                created_at: Utc::now(),
+                adapters: vec![],
+                nrpt_rules: vec![],
+            })
+            .unwrap();
+        assert_ne!(first.id, second.id);
+        assert_eq!(store.list_backups().unwrap().len(), 3);
     }
 }

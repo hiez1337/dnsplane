@@ -90,4 +90,55 @@ describe("DNSPlane Desktop Frontend", () => {
       expect(within(main).getByText("geo-blocked (403)")).toBeTruthy();
     });
   });
+
+  it("preserves trailing commas while editing Split-DNS domains and saves normalized rules", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("Сетевой статус")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Split-DNS" }));
+    const main = screen.getByRole("main");
+    await waitFor(() => {
+      expect(within(main).getByText("Split-DNS Маршрутизация")).toBeTruthy();
+    });
+
+    const domainInputs = within(main).getAllByPlaceholderText(/gemini\.google\.com/i) as HTMLInputElement[];
+    const firstInput = domainInputs[0];
+
+    fireEvent.change(firstInput, { target: { value: "foo.com," } });
+    expect(firstInput.value).toBe("foo.com,");
+
+    fireEvent.change(firstInput, { target: { value: "foo.com, bar.com" } });
+    expect(firstInput.value).toBe("foo.com, bar.com");
+
+    const saveBtn = within(main).getByRole("button", { name: "Сохранить правила" });
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      expect(firstInput.value).toBe("foo.com, bar.com");
+      expect((saveBtn as HTMLButtonElement).disabled).toBe(true);
+    });
+  });
+
+  it("forwards custom domains input from DiagnosticsView into E2E probe", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("Сетевой статус")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Диагностика" }));
+    const main = screen.getByRole("main");
+    await waitFor(() => {
+      expect(within(main).getByText("E2E Диагностика и Аудит")).toBeTruthy();
+    });
+
+    const customInput = within(main).getByPlaceholderText(/Доп\. домены/i) as HTMLInputElement;
+    fireEvent.change(customInput, { target: { value: "example.org, api.github.com" } });
+    fireEvent.click(within(main).getByRole("button", { name: "Запустить E2E проверку" }));
+
+    await waitFor(() => {
+      expect(within(main).getByText("example.org")).toBeTruthy();
+      expect(within(main).getByText("api.github.com")).toBeTruthy();
+    });
+  });
 });

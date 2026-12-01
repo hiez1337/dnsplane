@@ -7,6 +7,7 @@ use dnsplane_core::model::{AdapterDnsSnapshot, BackupSnapshot, ResolverProfile, 
 use dnsplane_core::store::ConfigStore;
 use dnsplane_probe::BootstrapResolver;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
@@ -194,10 +195,22 @@ pub async fn execute_apply_request(store: &ConfigStore, req: &ApplyRequest) -> R
     })?;
 
     // 2. Apply DNS + DoH per adapter
+    let adapter_static_v6: HashMap<&str, bool> = targets
+        .iter()
+        .map(|a| (a.interface_guid.as_str(), !a.ipv6_dhcp))
+        .collect();
+
     for act in &actions {
+        clear_interface_doh_flags(&act.interface_guid);
         set_adapter_dns_netsh(&act.adapter_name, "ipv4", &act.target_ipv4)?;
         if !act.target_ipv6.is_empty() {
             let _ = set_adapter_dns_netsh(&act.adapter_name, "ipv6", &act.target_ipv6);
+        } else if adapter_static_v6
+            .get(act.interface_guid.as_str())
+            .copied()
+            .unwrap_or(false)
+        {
+            let _ = reset_adapter_dns_dhcp(&act.adapter_name, "ipv6");
         }
         if let Some(ref tpl) = act.doh_template
             && overview.windows.supports_native_doh
@@ -208,8 +221,6 @@ pub async fn execute_apply_request(store: &ConfigStore, req: &ApplyRequest) -> R
             for ip6 in &act.target_ipv6 {
                 let _ = configure_win11_doh_server(&act.interface_guid, ip6, tpl, req.encrypted_only);
             }
-        } else if is_loopback_override {
-            clear_interface_doh_flags(&act.interface_guid);
         }
     }
 
@@ -300,11 +311,31 @@ pub fn execute_restore_backup(
     restore_nrpt: bool,
 ) -> Result<ApplyOutcome> {
     let snap = store.load_backup(backup_id)?;
+    execute_restore_backup_snapshot(&snap, restore_nrpt)
+}
+
+pub fn execute_restore_backup_snapshot(
+    snap: &BackupSnapshot,
+    restore_nrpt: bool,
+) -> Result<ApplyOutcome> {
+    let doh_sum = inspect_doh_summary();
+    let active_guids: HashSet<String> = inspect_network_overview(&doh_sum.registered_ipv6_ips)
+        .map(|o| o.adapters.into_iter().map(|a| a.interface_guid).collect())
+        .unwrap_or_default();
+    let template_by_ip: HashMap<&str, &str> = doh_sum
+        .entries
+        .iter()
+        .map(|e| (e.server_ip.as_str(), e.template.as_str()))
+        .collect();
+    let supports_native_doh = crate::adapters::inspect_windows_version().supports_native_doh;
+
     let mut actions = Vec::new();
     for a in &snap.adapters {
-        if a.is_vpn {
+        if a.is_vpn && !active_guids.contains(&a.interface_guid) {
             continue;
         }
+        clear_interface_doh_flags(&a.interface_guid);
+
         if a.ipv4_dhcp || a.ipv4_dns.is_empty() {
             reset_adapter_dns_dhcp(&a.name, "ipv4")?;
         } else {
@@ -315,23 +346,46 @@ pub fn execute_restore_backup(
         } else {
             let _ = set_adapter_dns_netsh(&a.name, "ipv6", &a.ipv6_dns);
         }
+
+        let mut restored_tpl: Option<String> = None;
+        let mut restored_flags: Option<u64> = None;
+        if supports_native_doh && !a.doh_flags.is_empty() {
+            for ip in a.ipv4_dns.iter().chain(a.ipv6_dns.iter()) {
+                if let Some(&flags) = a.doh_flags.get(ip)
+                    && let Some(&tpl) = template_by_ip.get(ip.as_str())
+                {
+                    let encrypted_only = flags >= crate::doh::DOH_FLAG_ENCRYPTED_ONLY;
+                    let _ = configure_win11_doh_server(
+                        &a.interface_guid,
+                        ip,
+                        tpl,
+                        encrypted_only,
+                    );
+                    if restored_tpl.is_none() {
+                        restored_tpl = Some(tpl.to_string());
+                        restored_flags = Some(flags);
+                    }
+                }
+            }
+        }
+
         actions.push(ApplyActionPlan {
             adapter_name: a.name.clone(),
             interface_guid: a.interface_guid.clone(),
-            is_vpn: false,
+            is_vpn: a.is_vpn,
             previous_ipv4: vec![],
-            target_ipv4: if a.ipv4_dhcp {
+            target_ipv4: if a.ipv4_dhcp || a.ipv4_dns.is_empty() {
                 vec!["DHCP".to_string()]
             } else {
                 a.ipv4_dns.clone()
             },
-            target_ipv6: if a.ipv6_dhcp {
+            target_ipv6: if a.ipv6_dhcp || a.ipv6_dns.is_empty() {
                 vec!["DHCP".to_string()]
             } else {
                 a.ipv6_dns.clone()
             },
-            doh_template: None,
-            doh_flags: None,
+            doh_template: restored_tpl,
+            doh_flags: restored_flags,
         });
     }
     if restore_nrpt && !snap.nrpt_rules.is_empty() {
@@ -342,7 +396,7 @@ pub fn execute_restore_backup(
     Ok(ApplyOutcome {
         success: true,
         dry_run: false,
-        backup_id: Some(snap.id),
+        backup_id: Some(snap.id.clone()),
         nrpt_cleaned: 0,
         actions,
         warnings: vec![],
