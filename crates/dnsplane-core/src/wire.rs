@@ -166,6 +166,9 @@ pub fn synthesize_empty_reply(query: &[u8], rcode: u8) -> Result<Vec<u8>, WireEr
     if query.len() < 12 {
         return Err(WireError::TooShort(query.len()));
     }
+    if u16::from_be_bytes([query[4], query[5]]) == 0 {
+        return Err(WireError::InvalidName("empty question section".to_string()));
+    }
     let (_, next) = read_name(query, 12)?;
     let q_end = next + 4;
     if q_end > query.len() {
@@ -224,6 +227,9 @@ fn read_name(pkt: &[u8], start: usize) -> Result<(String, usize), WireError> {
             jumps += 1;
             continue;
         }
+        if (len & 0xC0) != 0 {
+            return Err(WireError::InvalidPointer);
+        }
         let l = len as usize;
         let next = idx + 1 + l;
         if next > pkt.len() {
@@ -274,5 +280,25 @@ mod tests {
         assert_eq!(parsed.a_records, vec![Ipv4Addr::new(93, 184, 216, 34)]);
         assert_eq!(parsed.aaaa_records, vec![Ipv6Addr::LOCALHOST]);
         assert_eq!(parsed.min_ttl, 60);
+    }
+
+    #[test]
+    fn rejects_reserved_label_bits_and_empty_question_reply() {
+        for flag in [0x40u8, 0x80u8] {
+            let mut pkt = vec![0u8; 18];
+            pkt[4..6].copy_from_slice(&1u16.to_be_bytes());
+            pkt[12] = flag | 0x03;
+            pkt[13..16].copy_from_slice(b"abc");
+            pkt[16] = 0;
+            assert!(matches!(parse_question(&pkt), Err(WireError::InvalidPointer)));
+        }
+
+        let mut empty_q = vec![0u8; 16];
+        empty_q[0..2].copy_from_slice(&0x1234u16.to_be_bytes());
+        // QDCOUNT = 0
+        assert!(matches!(
+            synthesize_empty_reply(&empty_q, RCODE_SERVFAIL),
+            Err(WireError::InvalidName(_))
+        ));
     }
 }

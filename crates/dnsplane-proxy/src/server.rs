@@ -12,6 +12,7 @@ use dnsplane_probe::{BootstrapResolver, query_doh_raw};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener as StdTcpListener, UdpSocket as StdUdpSocket};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -67,16 +68,40 @@ pub struct ProxyStats {
     pub errors: u64,
 }
 
-struct SharedState {
-    resolvers: RwLock<HashMap<String, ResolverProfile>>,
-    matcher: RwLock<RuleMatcher>,
-    default_upstream_id: RwLock<String>,
-    fallback_upstream_ids: RwLock<Vec<String>>,
-    lan_upstream: RwLock<Option<SocketAddr>>,
-    upstream_timeout: Duration,
+struct Routing {
+    resolvers: HashMap<String, ResolverProfile>,
+    matcher: RuleMatcher,
+    default_upstream_id: String,
+    fallback_upstream_ids: Vec<String>,
     bootstrap: BootstrapResolver,
     cache: DnsCache,
     breaker: UpstreamCircuitBreaker,
+}
+
+impl Routing {
+    fn new(
+        resolvers: Vec<ResolverProfile>,
+        rules: Vec<SplitDnsRule>,
+        default_upstream_id: String,
+        fallback_upstream_ids: Vec<String>,
+        bypass_lan: bool,
+    ) -> Self {
+        Self {
+            resolvers: resolvers.into_iter().map(|r| (r.id.clone(), r)).collect(),
+            matcher: RuleMatcher::new(rules, bypass_lan),
+            default_upstream_id,
+            fallback_upstream_ids,
+            bootstrap: BootstrapResolver::new(),
+            cache: DnsCache::new(DEFAULT_MAX_CACHE_ENTRIES),
+            breaker: UpstreamCircuitBreaker::new(2, Duration::from_secs(30)),
+        }
+    }
+}
+
+struct SharedState {
+    routing: RwLock<Arc<Routing>>,
+    lan_upstream: Option<SocketAddr>,
+    upstream_timeout: Duration,
     log: QueryLog,
     total_queries: AtomicU64,
     cache_hits: AtomicU64,
@@ -104,7 +129,7 @@ impl ProxyHandle {
             listen_addr: self.listen_addr.to_string(),
             total_queries: self.state.total_queries.load(Ordering::Relaxed),
             cache_hits: self.state.cache_hits.load(Ordering::Relaxed),
-            cache_entries: self.state.cache.len(),
+            cache_entries: self.state.routing.read().cache.len(),
             rule_matches: self.state.rule_matches.load(Ordering::Relaxed),
             suppressed_aaaa_or_quic: self.state.suppressed.load(Ordering::Relaxed),
             failovers: self.state.failovers.load(Ordering::Relaxed),
@@ -128,12 +153,8 @@ impl ProxyHandle {
         fallback_upstream_ids: Vec<String>,
         bypass_lan: bool,
     ) {
-        let map = resolvers.into_iter().map(|r| (r.id.clone(), r)).collect();
-        *self.state.resolvers.write() = map;
-        *self.state.matcher.write() = RuleMatcher::new(rules, bypass_lan);
-        *self.state.default_upstream_id.write() = default_upstream_id;
-        *self.state.fallback_upstream_ids.write() = fallback_upstream_ids;
-        self.state.cache.clear();
+        let routing = Routing::new(resolvers, rules, default_upstream_id, fallback_upstream_ids, bypass_lan);
+        *self.state.routing.write() = Arc::new(routing);
     }
 
     pub fn stop(&self) {
@@ -141,7 +162,25 @@ impl ProxyHandle {
     }
 }
 
+fn is_transient_udp_error(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::Interrupted
+            | ErrorKind::WouldBlock
+            | ErrorKind::TimedOut
+    ) || matches!(err.raw_os_error(), Some(10054 | 10040 | 10052))
+}
+
 pub async fn start_split_proxy(config: ProxyConfig) -> Result<ProxyHandle> {
+    start_split_proxy_with_loopback_v6(config, false).await
+}
+
+pub async fn start_split_proxy_with_loopback_v6(
+    config: ProxyConfig,
+    listen_v6: bool,
+) -> Result<ProxyHandle> {
     let udp = Arc::new(
         UdpSocket::bind(config.bind_addr)
             .await
@@ -152,22 +191,32 @@ pub async fn start_split_proxy(config: ProxyConfig) -> Result<ProxyHandle> {
         .await
         .with_context(|| format!("failed to bind TCP {actual_addr}"))?;
 
-    let resolver_map: HashMap<String, ResolverProfile> = config
-        .resolvers
-        .into_iter()
-        .map(|r| (r.id.clone(), r))
-        .collect();
+    let mut listeners = vec![(udp, tcp)];
+    if listen_v6 {
+        let addr = SocketAddr::new(std::net::Ipv6Addr::LOCALHOST.into(), actual_addr.port());
+        let udp = UdpSocket::bind(addr)
+            .await
+            .with_context(|| format!("failed to bind UDP {addr}"))?;
+        let tcp = TcpListener::bind(addr)
+            .await
+            .with_context(|| format!("failed to bind TCP {addr}"))?;
+        verify_loopback_v6(&udp, &tcp, addr)
+            .await
+            .context("IPv6 loopback is unavailable for DNS")?;
+        listeners.push((Arc::new(udp), tcp));
+    }
 
+    let routing = Routing::new(
+        config.resolvers,
+        config.rules,
+        config.default_upstream_id,
+        config.fallback_upstream_ids,
+        config.bypass_lan,
+    );
     let state = Arc::new(SharedState {
-        resolvers: RwLock::new(resolver_map),
-        matcher: RwLock::new(RuleMatcher::new(config.rules, config.bypass_lan)),
-        default_upstream_id: RwLock::new(config.default_upstream_id),
-        fallback_upstream_ids: RwLock::new(config.fallback_upstream_ids),
-        lan_upstream: RwLock::new(config.lan_upstream),
+        routing: RwLock::new(Arc::new(routing)),
+        lan_upstream: config.lan_upstream,
         upstream_timeout: Duration::from_millis(config.upstream_timeout_ms.clamp(500, 5000)),
-        bootstrap: BootstrapResolver::new(),
-        cache: DnsCache::new(DEFAULT_MAX_CACHE_ENTRIES),
-        breaker: UpstreamCircuitBreaker::new(2, Duration::from_secs(30)),
         log: QueryLog::new(),
         total_queries: AtomicU64::new(0),
         cache_hits: AtomicU64::new(0),
@@ -179,10 +228,57 @@ pub async fn start_split_proxy(config: ProxyConfig) -> Result<ProxyHandle> {
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
+    for (udp, tcp) in listeners {
+        serve_dns(udp, tcp, &state, shutdown_rx.clone());
+    }
+
+    Ok(ProxyHandle {
+        listen_addr: actual_addr,
+        state,
+        shutdown_tx,
+    })
+}
+
+// Windows filtering can allow bind(::1) while blocking local traffic.
+async fn verify_loopback_v6(udp: &UdpSocket, tcp: &TcpListener, address: SocketAddr) -> Result<()> {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        let client = UdpSocket::bind("[::1]:0").await?;
+        client.connect(address).await?;
+        let expected_peer = client.local_addr()?;
+        let mut buf = [0u8; 16];
+        client.send(b"dnsplane").await?;
+        loop {
+            let (n, peer) = udp.recv_from(&mut buf).await?;
+            if peer == expected_peer && &buf[..n] == b"dnsplane" {
+                udp.send_to(b"ready", peer).await?;
+                break;
+            }
+        }
+        let n = client.recv(&mut buf).await?;
+        anyhow::ensure!(&buf[..n] == b"ready", "invalid IPv6 loopback reply");
+        let stream = tokio::net::TcpStream::connect(address).await?;
+        let expected_peer = stream.local_addr()?;
+        loop {
+            if tcp.accept().await?.1 == expected_peer {
+                break;
+            }
+        }
+        Ok(())
+    })
+    .await
+    .context("IPv6 loopback check timed out")?
+}
+
+fn serve_dns(
+    udp: Arc<UdpSocket>,
+    tcp: TcpListener,
+    state: &Arc<SharedState>,
+    shutdown_rx: watch::Receiver<bool>,
+) {
     // UDP listener loop
     {
         let udp_sock = Arc::clone(&udp);
-        let st = Arc::clone(&state);
+        let st = Arc::clone(state);
         let mut rx = shutdown_rx.clone();
         tokio::spawn(async move {
             let mut buf = vec![0u8; 4096];
@@ -199,9 +295,12 @@ pub async fn start_split_proxy(config: ProxyConfig) -> Result<ProxyHandle> {
                                 let st_inner = Arc::clone(&st);
                                 tokio::spawn(async move {
                                     let reply = handle_dns_packet(&st_inner, &pkt).await;
-                                    let _ = sock.send_to(&reply, peer).await;
+                                    if !reply.is_empty() {
+                                        let _ = sock.send_to(&reply, peer).await;
+                                    }
                                 });
                             }
+                            Err(e) if is_transient_udp_error(&e) => continue,
                             Err(_) => break,
                         }
                     }
@@ -212,7 +311,7 @@ pub async fn start_split_proxy(config: ProxyConfig) -> Result<ProxyHandle> {
 
     // TCP listener loop (RFC 1035 2-byte length prefix)
     {
-        let st = Arc::clone(&state);
+        let st = Arc::clone(state);
         let mut rx = shutdown_rx;
         tokio::spawn(async move {
             loop {
@@ -225,7 +324,14 @@ pub async fn start_split_proxy(config: ProxyConfig) -> Result<ProxyHandle> {
                             let st_inner = Arc::clone(&st);
                             tokio::spawn(async move {
                                 let mut len_buf = [0u8; 2];
-                                if stream.read_exact(&mut len_buf).await.is_err() {
+                                if !matches!(
+                                    tokio::time::timeout(
+                                        Duration::from_secs(5),
+                                        stream.read_exact(&mut len_buf)
+                                    )
+                                    .await,
+                                    Ok(Ok(_))
+                                ) {
                                     return;
                                 }
                                 let qlen = u16::from_be_bytes(len_buf) as usize;
@@ -233,15 +339,28 @@ pub async fn start_split_proxy(config: ProxyConfig) -> Result<ProxyHandle> {
                                     return;
                                 }
                                 let mut pkt = vec![0u8; qlen];
-                                if stream.read_exact(&mut pkt).await.is_err() {
+                                if !matches!(
+                                    tokio::time::timeout(
+                                        Duration::from_secs(5),
+                                        stream.read_exact(&mut pkt)
+                                    )
+                                    .await,
+                                    Ok(Ok(_))
+                                ) {
                                     return;
                                 }
                                 let reply = handle_dns_packet(&st_inner, &pkt).await;
-                                if let Ok(rlen) = u16::try_from(reply.len()) {
+                                if !reply.is_empty()
+                                    && let Ok(rlen) = u16::try_from(reply.len())
+                                {
                                     let mut framed = Vec::with_capacity(2 + reply.len());
                                     framed.extend_from_slice(&rlen.to_be_bytes());
                                     framed.extend_from_slice(&reply);
-                                    let _ = stream.write_all(&framed).await;
+                                    let _ = tokio::time::timeout(
+                                        Duration::from_secs(5),
+                                        stream.write_all(&framed),
+                                    )
+                                    .await;
                                 }
                             });
                         }
@@ -250,13 +369,8 @@ pub async fn start_split_proxy(config: ProxyConfig) -> Result<ProxyHandle> {
             }
         });
     }
-
-    Ok(ProxyHandle {
-        listen_addr: actual_addr,
-        state,
-        shutdown_tx,
-    })
 }
+
 
 async fn handle_dns_packet(state: &SharedState, query: &[u8]) -> Vec<u8> {
     let started = Instant::now();
@@ -270,7 +384,8 @@ async fn handle_dns_packet(state: &SharedState, query: &[u8]) -> Vec<u8> {
         }
     };
 
-    let decision = state.matcher.read().evaluate(&question.qname);
+    let routing = Arc::clone(&state.routing.read());
+    let decision = routing.matcher.evaluate(&question.qname);
 
     // 1. Suppress AAAA or QUIC HTTPS/SVCB immediately if rule dictates (0ms, zero upstream leak).
     if let MatchDecision::Rule {
@@ -309,7 +424,7 @@ async fn handle_dns_packet(state: &SharedState, query: &[u8]) -> Vec<u8> {
     }
 
     // 2. Bounded TTL cache check
-    if let Some(mut cached) = state.cache.get(&question.qname, question.qtype) {
+    if let Some(mut cached) = routing.cache.get(&question.qname, question.qtype) {
         rewrite_txid(&mut cached, question.txid);
         state.cache_hits.fetch_add(1, Ordering::Relaxed);
         state.log.push(
@@ -326,7 +441,7 @@ async fn handle_dns_packet(state: &SharedState, query: &[u8]) -> Vec<u8> {
 
     // 3. LAN / Active Directory / NCSI bypass via local gateway UDP if configured
     if matches!(decision, MatchDecision::LanBypass) {
-        let lan_target = *state.lan_upstream.read();
+        let lan_target = state.lan_upstream;
         if let Some(target) = lan_target
             && let Ok(reply) = forward_udp(target, query, Duration::from_millis(1200)).await
         {
@@ -357,17 +472,18 @@ async fn handle_dns_packet(state: &SharedState, query: &[u8]) -> Vec<u8> {
             (ids, Some(rule_name), QueryAction::RuleRouted)
         }
         MatchDecision::DefaultUpstream | MatchDecision::LanBypass => {
-            let mut ids = vec![state.default_upstream_id.read().clone()];
-            ids.extend(state.fallback_upstream_ids.read().clone());
+            let mut ids = vec![routing.default_upstream_id.clone()];
+            ids.extend(routing.fallback_upstream_ids.iter().cloned());
             (ids, None, QueryAction::DefaultRouted)
         }
     };
 
     // Try healthy candidates first, then open-breaker candidates as last resort.
+    let primary_id = chain.first().cloned();
     let mut ordered = Vec::with_capacity(chain.len());
     let mut skipped = Vec::new();
     for id in chain {
-        if state.breaker.is_open(&id) {
+        if routing.breaker.is_open(&id) {
             skipped.push(id);
         } else {
             ordered.push(id);
@@ -375,8 +491,8 @@ async fn handle_dns_packet(state: &SharedState, query: &[u8]) -> Vec<u8> {
     }
     ordered.extend(skipped);
 
-    for (attempt_idx, upstream_id) in ordered.iter().enumerate() {
-        let profile = { state.resolvers.read().get(upstream_id).cloned() };
+    for upstream_id in &ordered {
+        let profile = routing.resolvers.get(upstream_id);
         let Some(prof) = profile else {
             continue;
         };
@@ -385,53 +501,78 @@ async fn handle_dns_packet(state: &SharedState, query: &[u8]) -> Vec<u8> {
             .ok()
             .and_then(|u| u.host_str().map(str::to_string));
 
-        let pinned_ip = if let Some(ref h) = doh_host {
-            if prof.dynamic_bootstrap {
-                state
+        let candidate_ips: Vec<Option<IpAddr>> = if let Some(ref h) = doh_host {
+            let mut ips: Vec<IpAddr> = if prof.dynamic_bootstrap {
+                routing
                     .bootstrap
                     .resolve_host(h, &prof.ipv4)
                     .await
-                    .ok()
-                    .and_then(|v| v.into_iter().next())
+                    .unwrap_or_default()
             } else {
-                prof.ipv4.first().and_then(|s| s.parse::<IpAddr>().ok())
+                Vec::new()
+            };
+            for raw in &prof.ipv4 {
+                if let Ok(ip) = raw.parse::<IpAddr>()
+                    && !ips.contains(&ip)
+                {
+                    ips.push(ip);
+                }
+            }
+            if ips.is_empty() {
+                vec![None]
+            } else {
+                ips.into_iter().take(3).map(Some).collect()
             }
         } else {
-            None
+            vec![None]
         };
 
-        match query_doh_raw(&prof.doh_url, query, pinned_ip, state.upstream_timeout).await {
-            Ok(outcome) => {
-                state.breaker.record_success(upstream_id);
-                let mut wire = outcome.wire_response;
-                rewrite_txid(&mut wire, question.txid);
-                if let Ok(parsed) = parse_response(&wire)
-                    && parsed.rcode == RCODE_NOERROR
-                {
-                    state
-                        .cache
-                        .insert(&question.qname, question.qtype, wire.clone(), parsed.min_ttl);
-                }
-                let action = if attempt_idx > 0 {
-                    state.failovers.fetch_add(1, Ordering::Relaxed);
-                    QueryAction::Failover
-                } else {
-                    base_action
-                };
-                state.log.push(
-                    question.qname,
-                    question.qtype,
-                    action,
-                    rule_name,
-                    upstream_id.clone(),
-                    started.elapsed().as_secs_f64() * 1000.0,
-                    true,
-                );
-                return wire;
+        let per_try_timeout = if candidate_ips.len() > 1 {
+            state.upstream_timeout.min(Duration::from_millis(1200))
+        } else {
+            state.upstream_timeout
+        };
+
+        let mut outcome_opt = None;
+        for pinned_ip in candidate_ips {
+            if let Ok(outcome) =
+                query_doh_raw(&prof.doh_url, query, pinned_ip, per_try_timeout).await
+            {
+                outcome_opt = Some(outcome);
+                break;
             }
-            Err(_) => {
-                state.breaker.record_failure(upstream_id);
+        }
+
+        if let Some(outcome) = outcome_opt {
+            routing.breaker.record_success(upstream_id);
+            let mut wire = outcome.wire_response;
+            rewrite_txid(&mut wire, question.txid);
+            if let Ok(parsed) = parse_response(&wire)
+                && parsed.rcode == RCODE_NOERROR
+            {
+                routing
+                    .cache
+                    .insert(&question.qname, question.qtype, wire.clone(), parsed.min_ttl);
             }
+            let is_failover = primary_id.as_deref() != Some(upstream_id.as_str());
+            let action = if is_failover {
+                state.failovers.fetch_add(1, Ordering::Relaxed);
+                QueryAction::Failover
+            } else {
+                base_action
+            };
+            state.log.push(
+                question.qname,
+                question.qtype,
+                action,
+                rule_name,
+                upstream_id.clone(),
+                started.elapsed().as_secs_f64() * 1000.0,
+                true,
+            );
+            return wire;
+        } else {
+            routing.breaker.record_failure(upstream_id);
         }
     }
 
@@ -449,10 +590,12 @@ async fn handle_dns_packet(state: &SharedState, query: &[u8]) -> Vec<u8> {
 }
 
 async fn forward_udp(target: SocketAddr, query: &[u8], timeout: Duration) -> Result<Vec<u8>> {
-    let sock = UdpSocket::bind("0.0.0.0:0").await?;
-    sock.send_to(query, target).await?;
+    let bind_addr = if target.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
+    let sock = UdpSocket::bind(bind_addr).await?;
+    sock.connect(target).await?;
+    sock.send(query).await?;
     let mut buf = vec![0u8; 4096];
-    let (n, _) = tokio::time::timeout(timeout, sock.recv_from(&mut buf)).await??;
+    let n = tokio::time::timeout(timeout, sock.recv(&mut buf)).await??;
     Ok(buf[..n].to_vec())
 }
 
@@ -595,6 +738,227 @@ mod tests {
         assert_eq!(stats.failovers, 1);
         assert_eq!(stats.cache_hits, 1);
         assert_eq!(proxy.recent_queries(10).len(), 4);
+
+        proxy.stop();
+        h1.abort();
+    }
+
+    #[tokio::test]
+    async fn ipv6_loopback_serves_dns_or_rejects_unusable_transport() {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let (url, server) = spawn_mock_doh([192, 0, 2, 7]).await;
+            // Measure host policy independently of the proxy implementation.
+            let reference_udp = UdpSocket::bind("[::1]:0").await.unwrap();
+            let sender = UdpSocket::bind("[::1]:0").await.unwrap();
+            let mut probe = [0; 1];
+            let udp_ok = tokio::time::timeout(Duration::from_secs(1), async {
+                sender.send_to(&[1], reference_udp.local_addr()?).await?;
+                reference_udp.recv_from(&mut probe).await
+            })
+            .await
+            .is_ok_and(|r| r.is_ok());
+            let reference_tcp = TcpListener::bind("[::1]:0").await.unwrap();
+            let tcp_ok = tokio::time::timeout(
+                Duration::from_secs(1),
+                tokio::net::TcpStream::connect(reference_tcp.local_addr().unwrap()),
+            )
+            .await
+            .is_ok_and(|r| r.is_ok());
+            let started = start_split_proxy_with_loopback_v6(
+                ProxyConfig {
+                    bind_addr: "127.0.0.1:0".parse().unwrap(),
+                    resolvers: vec![mock_resolver("test", url)],
+                    rules: vec![],
+                    default_upstream_id: "test".into(),
+                    fallback_upstream_ids: vec![],
+                    bypass_lan: false,
+                    lan_upstream: None,
+                    upstream_timeout_ms: 3000,
+                },
+                true,
+            )
+            .await;
+            if !udp_ok || !tcp_ok {
+                assert!(
+                    std::env::var_os("DNSPLANE_REQUIRE_IPV6_LOOPBACK").is_none(),
+                    "IPv6 loopback required for this run: reference UDP={udp_ok}, TCP={tcp_ok}"
+                );
+                assert!(
+                    started
+                        .err()
+                        .is_some_and(|e| e.to_string().contains("IPv6 loopback is unavailable"))
+                );
+                server.abort();
+                return;
+            }
+            let proxy = started.unwrap();
+            let address = SocketAddr::new(
+                std::net::Ipv6Addr::LOCALHOST.into(),
+                proxy.listen_addr().port(),
+            );
+            let query = build_query(3, "dualstack.example", QTYPE_A).unwrap();
+            let udp = UdpSocket::bind("[::1]:0").await.unwrap();
+            udp.connect(address).await.unwrap();
+            udp.send(&query).await.unwrap();
+            let mut buf = [0; 512];
+            let n = udp.recv(&mut buf).await.unwrap();
+            assert_eq!(
+                parse_response(&buf[..n]).unwrap().a_records,
+                [Ipv4Addr::new(192, 0, 2, 7)]
+            );
+            let mut tcp = tokio::net::TcpStream::connect(address).await.unwrap();
+            tcp.write_u16(query.len() as u16).await.unwrap();
+            tcp.write_all(&query).await.unwrap();
+            let len = tcp.read_u16().await.unwrap() as usize;
+            tcp.read_exact(&mut buf[..len]).await.unwrap();
+            assert_eq!(
+                parse_response(&buf[..len]).unwrap().a_records,
+                [Ipv4Addr::new(192, 0, 2, 7)]
+            );
+            proxy.stop();
+            server.abort();
+        })
+        .await
+        .expect("IPv6 loopback test timed out");
+    }
+
+    #[tokio::test]
+    async fn reload_isolates_late_answers_from_the_new_cache() {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let (old_url, old_server) = spawn_mock_doh([192, 0, 2, 1]).await;
+            let (new_url, new_server) = spawn_mock_doh([192, 0, 2, 2]).await;
+            let gate = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let old = mock_resolver(
+                "selected",
+                format!("http://{}/dns-query", gate.local_addr().unwrap()),
+            );
+            let proxy = start_split_proxy(ProxyConfig {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                resolvers: vec![old],
+                rules: vec![],
+                default_upstream_id: "selected".into(),
+                fallback_upstream_ids: vec![],
+                bypass_lan: false,
+                lan_upstream: None,
+                upstream_timeout_ms: 5000,
+            })
+            .await
+            .unwrap();
+            let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            client.connect(proxy.listen_addr()).await.unwrap();
+            let query = build_query(1, "reload.example", QTYPE_A).unwrap();
+            client.send(&query).await.unwrap();
+            let (mut pending, _) = gate.accept().await.unwrap();
+            proxy.reload_rules(
+                vec![mock_resolver("selected", new_url)],
+                vec![],
+                "selected".into(),
+                vec![],
+                false,
+            );
+
+            let port = Url::parse(&old_url).unwrap().port().unwrap();
+            let relay = tokio::spawn(async move {
+                let mut old = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                    .await
+                    .unwrap();
+                tokio::io::copy_bidirectional(&mut pending, &mut old)
+                    .await
+                    .unwrap();
+            });
+            let mut buf = [0; 512];
+            let n = client.recv(&mut buf).await.unwrap();
+            assert_eq!(
+                parse_response(&buf[..n]).unwrap().a_records,
+                [Ipv4Addr::new(192, 0, 2, 1)]
+            );
+            client.send(&query).await.unwrap();
+            let n = client.recv(&mut buf).await.unwrap();
+            assert_eq!(
+                parse_response(&buf[..n]).unwrap().a_records,
+                [Ipv4Addr::new(192, 0, 2, 2)]
+            );
+            proxy.stop();
+            relay.abort();
+            old_server.abort();
+            new_server.abort();
+        })
+        .await
+        .expect("proxy reload test timed out");
+    }
+
+    #[test]
+    fn identifies_transient_windows_udp_errors() {
+        assert!(is_transient_udp_error(&std::io::Error::from(
+            ErrorKind::ConnectionReset
+        )));
+        assert!(is_transient_udp_error(&std::io::Error::from_raw_os_error(
+            10054
+        )));
+        assert!(is_transient_udp_error(&std::io::Error::from_raw_os_error(
+            10040
+        )));
+        assert!(!is_transient_udp_error(&std::io::Error::from(
+            ErrorKind::PermissionDenied
+        )));
+    }
+
+    #[tokio::test]
+    async fn counts_failover_even_when_primary_circuit_breaker_is_open() {
+        let (good_url, h1) = spawn_mock_doh([203, 0, 113, 99]).await;
+        let dead_url = "http://127.0.0.1:1/dns-query".to_string();
+
+        let cfg = ProxyConfig {
+            bind_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+            resolvers: vec![
+                mock_resolver("dead-primary", dead_url),
+                mock_resolver("good-fallback", good_url),
+            ],
+            rules: vec![SplitDnsRule {
+                id: "ai".to_string(),
+                name: "AI Rule".to_string(),
+                enabled: true,
+                domains: vec!["gemini.google.com".to_string()],
+                primary_resolver_id: "dead-primary".to_string(),
+                fallback_resolver_ids: vec!["good-fallback".to_string()],
+                block_aaaa: false,
+                strip_https_svcb: false,
+                builtin: false,
+            }],
+            default_upstream_id: "good-fallback".to_string(),
+            fallback_upstream_ids: vec![],
+            bypass_lan: true,
+            lan_upstream: None,
+            upstream_timeout_ms: 500,
+        };
+
+        let proxy = start_split_proxy(cfg).await.unwrap();
+        let addr = proxy.listen_addr();
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let mut buf = vec![0u8; 4096];
+
+        // 3 distinct queries: queries 1 & 2 open primary breaker, query 3 skips dead primary cleanly
+        // yet must still be logged & counted as Failover rather than RuleRouted.
+        for (i, host) in [
+            "a.gemini.google.com",
+            "b.gemini.google.com",
+            "c.gemini.google.com",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let q = build_query(0x2000 + i as u16, host, QTYPE_A).unwrap();
+            client.send_to(&q, addr).await.unwrap();
+            let (n, _) = client.recv_from(&mut buf).await.unwrap();
+            let r = parse_response(&buf[..n]).unwrap();
+            assert_eq!(r.a_records, vec![Ipv4Addr::new(203, 0, 113, 99)]);
+        }
+
+        let stats = proxy.stats();
+        assert_eq!(stats.failovers, 3);
+        let events = proxy.recent_queries(5);
+        assert_eq!(events.len(), 3);
+        assert!(events.iter().all(|e| e.action == QueryAction::Failover));
 
         proxy.stop();
         h1.abort();

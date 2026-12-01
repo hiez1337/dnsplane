@@ -125,6 +125,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </button>
           </div>
           <div className="space-y-1.5 text-[12px] mono">
+            {dryRunPreview.warnings.map((warning) => <p key={warning}>{warning}</p>)}
             {dryRunPreview.actions.map((act) => (
               <div
                 key={act.interfaceGuid}

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::windows::ffi::OsStringExt;
-use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
+use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_NO_DATA, NO_ERROR};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_INCLUDE_PREFIX, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
 };
@@ -221,10 +221,12 @@ pub fn inspect_network_overview(doh_known_v6: &[String]) -> Result<NetworkOvervi
 fn enumerate_active_adapters() -> Result<(Vec<AdapterDnsSnapshot>, Option<String>)> {
     let flags = GAA_FLAG_INCLUDE_PREFIX | GAA_FLAG_INCLUDE_GATEWAYS;
     let mut size: u32 = 32 * 1024;
-    let mut buf = vec![0u8; size as usize];
+    let mut buf: Vec<u64> = vec![0u64; (size as usize).div_ceil(std::mem::size_of::<u64>())];
+    let mut last_ret = ERROR_BUFFER_OVERFLOW;
 
     for _ in 0..4 {
-        let ret = unsafe {
+        size = (buf.len() * std::mem::size_of::<u64>()) as u32;
+        last_ret = unsafe {
             GetAdaptersAddresses(
                 AF_UNSPEC as u32,
                 flags,
@@ -233,14 +235,20 @@ fn enumerate_active_adapters() -> Result<(Vec<AdapterDnsSnapshot>, Option<String
                 &mut size,
             )
         };
-        if ret == ERROR_BUFFER_OVERFLOW {
-            buf.resize(size as usize, 0);
+        if last_ret == ERROR_BUFFER_OVERFLOW {
+            buf.resize((size as usize).div_ceil(std::mem::size_of::<u64>()), 0);
             continue;
         }
-        if ret != NO_ERROR {
-            bail!("GetAdaptersAddresses failed with Win32 error {ret}");
+        if last_ret == ERROR_NO_DATA {
+            return Ok((Vec::new(), None));
+        }
+        if last_ret != NO_ERROR {
+            bail!("GetAdaptersAddresses failed with Win32 error {last_ret}");
         }
         break;
+    }
+    if last_ret != NO_ERROR {
+        bail!("GetAdaptersAddresses buffer overflow persisted (Win32 error {last_ret})");
     }
 
     let mut out = Vec::new();
@@ -302,7 +310,7 @@ fn enumerate_active_adapters() -> Result<(Vec<AdapterDnsSnapshot>, Option<String
                 }
 
                 let (ipv4_dhcp, ipv6_dhcp) = read_adapter_dhcp_dns_state(&guid);
-                let doh_flags = crate::doh::read_interface_doh_flags(&guid);
+                let (doh_flags, templates) = crate::doh::read_interface_doh_settings(&guid);
 
                 out.push(AdapterDnsSnapshot {
                     interface_guid: guid,
@@ -312,9 +320,11 @@ fn enumerate_active_adapters() -> Result<(Vec<AdapterDnsSnapshot>, Option<String
                     is_vpn,
                     ipv4_dhcp,
                     ipv4_dns,
+                    ipv6_enabled: unsafe { a.Anonymous2.Flags } & windows_sys::Win32::NetworkManagement::IpHelper::IP_ADAPTER_IPV6_ENABLED != 0,
                     ipv6_dhcp,
                     ipv6_dns,
                     doh_flags,
+                    doh_templates: Some(templates),
                 });
             }
         }
@@ -403,9 +413,11 @@ mod tests {
             is_vpn: false,
             ipv4_dhcp: false,
             ipv4_dns: vec!["37.221.93.128".to_string()],
+            ipv6_enabled: true,
             ipv6_dhcp: true,
             ipv6_dns: vec!["2001:db8::53".to_string()],
             doh_flags: HashMap::new(),
+            doh_templates: None,
         };
         let leak = detect_ipv6_leak(&[snap], &[]);
         assert!(leak.has_leak_risk);

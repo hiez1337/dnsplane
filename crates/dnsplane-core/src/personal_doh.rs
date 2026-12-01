@@ -4,11 +4,14 @@ use thiserror::Error;
 use url::Url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub enum PersonalProvider {
+    #[serde(rename = "nextdns", alias = "next-dns")]
     NextDns,
+    #[serde(rename = "adguard-private", alias = "ad-guard-private")]
     AdGuardPrivate,
+    #[serde(rename = "controld-custom", alias = "control-d")]
     ControlD,
+    #[serde(rename = "generic", alias = "generic-custom")]
     GenericCustom,
 }
 
@@ -49,14 +52,19 @@ pub fn build_personal_resolver(
             if !input.chars().all(|c| c.is_ascii_alphanumeric()) || input.len() < 4 || input.len() > 16 {
                 return Err(PersonalDohError::InvalidIdentifier);
             }
-            let dev_clean = device_name
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| s.replace(' ', "%20"));
-            let doh_url = match &dev_clean {
-                Some(dev) => format!("https://dns.nextdns.io/{input}/{dev}"),
-                None => format!("https://dns.nextdns.io/{input}"),
-            };
+            let dev_clean = device_name.map(str::trim).filter(|s| !s.is_empty());
+            let mut parsed_url = Url::parse("https://dns.nextdns.io")
+                .map_err(|e| PersonalDohError::InvalidUrl(e.to_string()))?;
+            {
+                let mut segs = parsed_url.path_segments_mut().map_err(|_| {
+                    PersonalDohError::InvalidUrl("cannot modify NextDNS URL path".to_string())
+                })?;
+                segs.push(input);
+                if let Some(dev) = dev_clean {
+                    segs.push(dev);
+                }
+            }
+            let doh_url = parsed_url.to_string();
             let dot_host = match device_name.map(sanitize_slug).filter(|s| !s.is_empty()) {
                 Some(dev) => format!("{dev}-{input}.dns.nextdns.io"),
                 None => format!("{input}.dns.nextdns.io"),
@@ -265,5 +273,59 @@ mod tests {
             vec![],
         );
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn deserializes_frontend_and_legacy_personal_provider_names() {
+        assert_eq!(
+            serde_json::from_str::<PersonalProvider>(r#""nextdns""#).unwrap(),
+            PersonalProvider::NextDns
+        );
+        assert_eq!(
+            serde_json::from_str::<PersonalProvider>(r#""adguard-private""#).unwrap(),
+            PersonalProvider::AdGuardPrivate
+        );
+        assert_eq!(
+            serde_json::from_str::<PersonalProvider>(r#""controld-custom""#).unwrap(),
+            PersonalProvider::ControlD
+        );
+        assert_eq!(
+            serde_json::from_str::<PersonalProvider>(r#""generic""#).unwrap(),
+            PersonalProvider::GenericCustom
+        );
+
+        // Legacy kebab-case aliases remain supported
+        assert_eq!(
+            serde_json::from_str::<PersonalProvider>(r#""next-dns""#).unwrap(),
+            PersonalProvider::NextDns
+        );
+        assert_eq!(
+            serde_json::from_str::<PersonalProvider>(r#""ad-guard-private""#).unwrap(),
+            PersonalProvider::AdGuardPrivate
+        );
+        assert_eq!(
+            serde_json::from_str::<PersonalProvider>(r#""control-d""#).unwrap(),
+            PersonalProvider::ControlD
+        );
+        assert_eq!(
+            serde_json::from_str::<PersonalProvider>(r#""generic-custom""#).unwrap(),
+            PersonalProvider::GenericCustom
+        );
+    }
+
+    #[test]
+    fn encodes_nextdns_device_name_with_special_and_unicode_chars() {
+        let p = build_personal_resolver(
+            PersonalProvider::NextDns,
+            "a1b2c3",
+            None,
+            Some("My/PC?Ноут#1"),
+            vec![],
+        )
+        .unwrap();
+        assert_eq!(
+            p.doh_url,
+            "https://dns.nextdns.io/a1b2c3/My%2FPC%3F%D0%9D%D0%BE%D1%83%D1%82%231"
+        );
     }
 }

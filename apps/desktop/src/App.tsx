@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { MESSAGES } from "./i18n/messages";
 import { useTheme } from "./hooks/useTheme";
-import { api } from "./lib/tauriApi";
+import { api, isTauriRuntime } from "./lib/tauriApi";
 import { Sidebar, type NavTab } from "./components/Sidebar";
 import { Topbar } from "./components/Topbar";
 import { CommandPalette } from "./components/CommandPalette";
@@ -72,13 +73,13 @@ export const App: React.FC = () => {
         api.getFullStatus(),
         api.getCatalog(),
         api.getSplitRules(),
-        api.listBackups(),
+        api.listBackups().catch((err) => { showToast("err", String(err)); return null; }),
         api.getQueryLog(120),
       ]);
       setStatus(st);
       setCatalog(cat);
       setRules(rl);
-      setBackups(bks);
+      if (bks !== null) setBackups(bks);
       setQueryLog(qlog);
     } catch (err) {
       showToast("err", String(err));
@@ -128,7 +129,7 @@ export const App: React.FC = () => {
         setActiveTab("overview");
       } else if (outcome.success) {
         setDryRunPreview(null);
-        showToast("ok", `Applied ${id}`);
+        showToast("ok", [`Applied ${id}`, ...outcome.warnings].join(" "));
         await loadAll();
       } else {
         showToast("err", outcome.error ?? "Apply failed");
@@ -186,12 +187,12 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleDeepProbe = async (id: string) => {
+  const handleDeepProbe = async (id: string, domains?: string[]) => {
     setDeepResolverId(id);
     setActiveTab("diagnostics");
     setProbingDeep(true);
     try {
-      const rep = await api.runE2eProbe(id);
+      const rep = await api.runE2eProbe(id, domains);
       setDeepReport(rep);
     } catch (err) {
       showToast("err", String(err));
@@ -253,6 +254,66 @@ export const App: React.FC = () => {
       showToast("err", String(err));
     }
   };
+
+  const eventHandlersRef = useRef({
+    autoWatchNetwork: true,
+    captivePaused: false,
+    loadAll,
+    handleProbeAll,
+    handleToggleCaptivePause,
+    handlePanicReset,
+  });
+  eventHandlersRef.current = {
+    autoWatchNetwork: status?.settings.autoWatchNetwork ?? true,
+    captivePaused: Boolean(status?.captivePaused),
+    loadAll,
+    handleProbeAll,
+    handleToggleCaptivePause,
+    handlePanicReset,
+  };
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    let debounceTimer: number | undefined;
+    const unlisteners: Array<() => void> = [];
+
+    void Promise.all([
+      listen<string>("tray-action", (event) => {
+        const h = eventHandlersRef.current;
+        if (event.payload === "check") {
+          setActiveTab("resolvers");
+          void h.handleProbeAll();
+        } else if (event.payload === "pause5m") {
+          if (!h.captivePaused) {
+            void h.handleToggleCaptivePause();
+          }
+        } else if (event.payload === "panic-reset") {
+          void h.handlePanicReset();
+        }
+      }),
+      listen("network-changed", () => {
+        const h = eventHandlersRef.current;
+        if (!h.autoWatchNetwork) return;
+        window.clearTimeout(debounceTimer);
+        debounceTimer = window.setTimeout(() => {
+          void h.loadAll();
+        }, 600);
+      }),
+    ]).then((fns) => {
+      if (disposed) {
+        fns.forEach((fn) => fn());
+      } else {
+        unlisteners.push(...fns);
+      }
+    });
+
+    return () => {
+      disposed = true;
+      window.clearTimeout(debounceTimer);
+      unlisteners.forEach((fn) => fn());
+    };
+  }, []);
 
   return (
     <div className="flex h-full w-full overflow-hidden">
@@ -327,6 +388,7 @@ export const App: React.FC = () => {
                 resolvers={resolvers}
                 rules={rules}
                 queryLog={queryLog}
+                onSaveError={(message) => showToast("err", message)}
                 onSaveRules={async (next) => {
                   const saved = await api.saveSplitRules(next);
                   setRules(saved);
@@ -366,7 +428,7 @@ export const App: React.FC = () => {
                 onSelectResolverId={setDeepResolverId}
                 deepReport={deepReport}
                 probingDeep={probingDeep}
-                onRunDeepProbe={(id) => void handleDeepProbe(id)}
+                onRunDeepProbe={(id, domains) => void handleDeepProbe(id, domains)}
                 browsers={browsers}
                 auditingBrowsers={auditingBrowsers}
                 onRunBrowserAudit={async () => {
@@ -411,8 +473,8 @@ export const App: React.FC = () => {
                 onRestoreBackup={async (id, restoreNrpt) => {
                   setBusyId(id);
                   try {
-                    await api.restoreBackup(id, restoreNrpt);
-                    showToast("ok", `Restored backup ${id}`);
+                    const outcome = await api.restoreBackup(id, restoreNrpt);
+                    showToast("ok", [`Restored backup ${id}`, ...outcome.warnings].join(" "));
                     await loadAll();
                   } catch (err) {
                     showToast("err", String(err));
@@ -446,6 +508,7 @@ export const App: React.FC = () => {
                 syncingCatalog={syncingCatalog}
                 onExportBundle={handleExportBundle}
                 onImportBundle={handleImportBundle}
+                onImportError={(msg) => showToast("err", msg)}
               />
             )}
           </div>

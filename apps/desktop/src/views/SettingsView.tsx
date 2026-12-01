@@ -20,6 +20,7 @@ interface SettingsViewProps {
   syncingCatalog: boolean;
   onExportBundle: () => Promise<void>;
   onImportBundle: (bundle: UserBundle) => Promise<void>;
+  onImportError?: (message: string) => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -33,6 +34,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   syncingCatalog,
   onExportBundle,
   onImportBundle,
+  onImportError,
 }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -43,6 +45,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const text = await file.text();
       const parsed = JSON.parse(text) as UserBundle;
       await onImportBundle(parsed);
+    } catch (err) {
+      onImportError?.(String(err));
     } finally {
       e.target.value = "";
     }
