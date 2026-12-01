@@ -1,0 +1,357 @@
+@import "tailwindcss";
+
+/*
+ * DNSPlane Design Tokens
+ * Monochrome, quiet, precision engineering aesthetic inspired by T3 Code
+ * (https://github.com/pingdotgg/t3code — independent project, not affiliated).
+ */
+
+:root {
+  color-scheme: light dark;
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+
+  --sidebar-bg: light-dark(#fafafa, #000000);
+  --sidebar-border: light-dark(#e4e4e7, #141414);
+  --sidebar-hover: light-dark(#f0f0f2, #131313);
+  --sidebar-active: light-dark(#e9e9ec, #1a1b1b);
+  --sidebar-muted: light-dark(#71717b, #a3a3a3);
+
+  --canvas-bg: light-dark(#fcfcfc, #0a0a0a);
+  --topbar-bg: light-dark(#fcfcfc, #0a0a0a);
+  --surface-bg: light-dark(#ffffff, #111111);
+  --surface-elevated: light-dark(#f4f4f5, #161617);
+  --surface-hover: light-dark(#f4f4f6, #18181a);
+
+  --border-subtle: light-dark(#e4e4e7, #191919);
+  --border-strong: light-dark(#d4d4d8, #27272a);
+  --input-bg: light-dark(#ffffff, #141415);
+  --input-border: light-dark(#d4d4d8, #262629);
+
+  --text-primary: light-dark(#18181b, #f5f5f5);
+  --text-secondary: light-dark(#52525b, #a3a3a3);
+  --text-muted: light-dark(#71717b, #818181);
+
+  --accent: light-dark(#1b4ed8, #346bf1);
+  --accent-hover: light-dark(#1d4ed8, #4478f5);
+  --accent-subtle: light-dark(#eff4ff, #121b34);
+  --accent-fg: #ffffff;
+
+  --success: light-dark(#15803d, #22c55e);
+  --success-bg: light-dark(#ecfdf3, #0d2618);
+  --warning: light-dark(#b45309, #fe9a00);
+  --warning-bg: light-dark(#fcf4e8, #312108);
+  --error: light-dark(#dc2626, #fb414a);
+  --error-bg: light-dark(#fcebec, #301214);
+  --info: light-dark(#1d4ed8, #51a2ff);
+  --info-bg: light-dark(#eff6ff, #121b34);
+
+  /* Scrollbar colors maintain >=3:1 contrast against track (WCAG 1.4.11) */
+  --scrollbar-thumb: light-dark(#71717a, #52525b);
+  --scrollbar-track: light-dark(#f4f4f5, #0a0a0a);
+
+  --control-radius: 0.5rem;
+  --topbar-height: 52px;
+  --sidebar-width: 236px;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--canvas-bg);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+}
+
+.selectable {
+  user-select: text;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Modern scrollbar styling with progressive fallback */
+.scroller {
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: thin;
+}
+
+@supports not (scrollbar-color: auto) {
+  .scroller {
+    scrollbar-width: auto;
+  }
+  .scroller::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .scroller::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+  }
+  .scroller::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+/* Focus rings */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Native <dialog> light-dismiss modal styling */
+dialog.dp-dialog {
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.75rem;
+  background: var(--surface-bg);
+  color: var(--text-primary);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  max-width: min(620px, calc(100vw - 2rem));
+  width: 100%;
+  margin: auto;
+  overflow: hidden;
+}
+
+dialog.dp-dialog::backdrop {
+  background-color: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(3px);
+}
+
+/* Responsive accessible data tables with sticky headers & container query fallback */
+.dp-table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--control-radius);
+  background: var(--surface-bg);
+}
+
+.dp-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+}
+
+.dp-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--surface-elevated);
+}
+
+.dp-table thead th {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.dp-table tbody th,
+.dp-table tbody td {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
+}
+
+.dp-table tbody th {
+  font-weight: 500;
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background: var(--surface-bg);
+}
+
+.dp-table tbody tr:last-child th,
+.dp-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.dp-table tbody tr:hover th,
+.dp-table tbody tr:hover td {
+  background: var(--surface-hover);
+}
+
+@container (width < 560px) {
+  .dp-table,
+  .dp-table thead,
+  .dp-table tbody,
+  .dp-table tr,
+  .dp-table th,
+  .dp-table td {
+    display: block;
+  }
+
+  .dp-table thead {
+    display: none;
+  }
+
+  .dp-table tbody tr {
+    border-bottom: 1px solid var(--border-strong);
+    padding: 8px 0;
+  }
+
+  .dp-table tbody th {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
+    background: var(--surface-elevated);
+  }
+
+  .dp-table tbody td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 600;
+    margin-inline-end: 6px;
+  }
+}
+
+/* Quiet status dots */
+.status-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+/* Subtle button and control primitives inside @layer components so Tailwind v4 utilities override cleanly */
+@layer components {
+  .dp-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: var(--control-radius);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-bg);
+    color: var(--text-primary);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+    white-space: nowrap;
+  }
+
+  .dp-btn svg {
+    flex-shrink: 0;
+  }
+
+  .dp-btn:hover:not(:disabled) {
+    background: var(--surface-hover);
+    border-color: var(--text-muted);
+  }
+
+  .dp-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .dp-btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  .dp-btn-primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+
+  .dp-btn-danger {
+    background: var(--error-bg);
+    border-color: color-mix(in srgb, var(--error) 40%, transparent);
+    color: var(--error);
+  }
+
+  .dp-btn-danger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--error) 18%, var(--error-bg));
+    border-color: var(--error);
+  }
+
+  .dp-btn-ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-secondary);
+  }
+
+  .dp-btn-ghost:hover:not(:disabled) {
+    background: var(--surface-hover);
+    border-color: transparent;
+    color: var(--text-primary);
+  }
+
+  .dp-input {
+    height: 34px;
+    padding: 0 10px;
+    border-radius: var(--control-radius);
+    border: 1px solid var(--input-border);
+    background: var(--input-bg);
+    color: var(--text-primary);
+    font-size: 13px;
+    width: 100%;
+    outline: none;
+    transition: border-color 120ms ease;
+  }
+
+  .dp-input:focus {
+    border-color: var(--accent);
+  }
+
+  .dp-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+
+  .dp-card {
+    background: var(--surface-bg);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--control-radius);
+  }
+}
+
+.dp-titlebar-drag {
+  -webkit-app-region: drag;
+}
+
+.dp-titlebar-nodrag {
+  -webkit-app-region: no-drag;
+}

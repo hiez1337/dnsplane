@@ -1,0 +1,22 @@
+# Rust & Cargo
+/target/
+**/*.rs.bk
+
+# Frontend / Tauri
+node_modules/
+apps/desktop/dist/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+
+# Local runtime state & backups (never commit user data)
+backups/
+*.log
+*.tmp
+.env
+.env.local
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

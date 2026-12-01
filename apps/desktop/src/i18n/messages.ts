@@ -1,0 +1,599 @@
+import type { Language, ResolverCategory, TrustTier } from "../types/ipc";
+
+export interface Messages {
+  appTagline: string;
+  nav: {
+    overview: string;
+    resolvers: string;
+    splitDns: string;
+    diagnostics: string;
+    nrptBackups: string;
+    settings: string;
+  };
+  topbar: {
+    searchShortcut: string;
+    refresh: string;
+    captivePause: string;
+    captiveResume: string;
+    panicReset: string;
+    modeNative: string;
+    modeSplit: string;
+    vpnOn: string;
+    vpnOff: string;
+    adminBadge: string;
+    standardBadge: string;
+  };
+  overview: {
+    title: string;
+    subtitle: string;
+    activeProfile: string;
+    noProfile: string;
+    dohStatus: string;
+    encryptedOnly: string;
+    autoFallback: string;
+    vpnStatus: string;
+    vpnDetectedDesc: string;
+    directConnDesc: string;
+    ipv6Guard: string;
+    ipv6Protected: string;
+    ipv6LeakWarn: string;
+    quickSwitch: string;
+    adaptersTitle: string;
+    colAdapter: string;
+    colRole: string;
+    colIpv4: string;
+    colIpv6: string;
+    colDoh: string;
+    serviceCardTitle: string;
+    serviceRunning: string;
+    serviceStopped: string;
+    serviceNotInstalled: string;
+    serviceDesc: string;
+    installService: string;
+    uninstallService: string;
+    applyBtn: string;
+    dryRunBtn: string;
+    captiveBanner: string;
+    previewBannerTitle: string;
+  };
+  resolvers: {
+    title: string;
+    subtitle: string;
+    searchPlaceholder: string;
+    addPersonal: string;
+    testAll: string;
+    testing: string;
+    allCategories: string;
+    colResolver: string;
+    colProtocol: string;
+    colLatency: string;
+    colTrust: string;
+    colActions: string;
+    apply: string;
+    dryRun: string;
+    deepProbe: string;
+    active: string;
+    deleteCustom: string;
+    recommendedTag: string;
+    dynamicBootstrap: string;
+    sniDisclosureTitle: string;
+    sniDisclosureBody: string;
+    drawerTitle: string;
+    providerLabel: string;
+    endpointLabel: string;
+    displayNameLabel: string;
+    deviceNameLabel: string;
+    saveCustom: string;
+    cancel: string;
+  };
+  splitDns: {
+    title: string;
+    subtitle: string;
+    proxyOnline: string;
+    proxyOffline: string;
+    startProxy: string;
+    stopProxy: string;
+    installRequired: string;
+    rulesTitle: string;
+    addRule: string;
+    saveRules: string;
+    defaultUpstream: string;
+    lanBypass: string;
+    blockAaaa: string;
+    stripQuic: string;
+    liveLogTitle: string;
+    pauseLog: string;
+    resumeLog: string;
+    clearLog: string;
+    emptyLog: string;
+    statsQueries: string;
+    statsCache: string;
+    statsRules: string;
+    statsSuppressed: string;
+  };
+  diagnostics: {
+    title: string;
+    subtitle: string;
+    runDeepProbe: string;
+    runBrowserAudit: string;
+    runCaptiveCheck: string;
+    selectResolver: string;
+    e2eTitle: string;
+    browserTitle: string;
+    captiveTitle: string;
+    colDomain: string;
+    colVerdict: string;
+    colDnsMs: string;
+    colTlsMs: string;
+    colHttp: string;
+    colIps: string;
+    bypassesDns: string;
+    followsOs: string;
+    noBrowsers: string;
+    extraDomainsPlaceholder: string;
+    e2eEmptyHint: string;
+    captiveEmptyHint: string;
+  };
+  nrptBackups: {
+    title: string;
+    subtitle: string;
+    nrptTitle: string;
+    cleanFlagged: string;
+    noNrpt: string;
+    backupsTitle: string;
+    restoreDns: string;
+    restoreWithNrpt: string;
+    noBackups: string;
+    colRule: string;
+    colNamespace: string;
+    colServers: string;
+    colAudit: string;
+  };
+  settings: {
+    title: string;
+    subtitle: string;
+    appearance: string;
+    themeLabel: string;
+    themeDark: string;
+    themeLight: string;
+    themeSystem: string;
+    languageLabel: string;
+    dnsEngine: string;
+    targetModeLabel: string;
+    targetAuto: string;
+    targetVpn: string;
+    targetPhysical: string;
+    targetBoth: string;
+    encryptedOnlyLabel: string;
+    encryptedOnlyDesc: string;
+    ipv6DohLabel: string;
+    ipv6DohDesc: string;
+    lanBypassLabel: string;
+    lanBypassDesc: string;
+    closeToTrayLabel: string;
+    catalogSync: string;
+    syncNow: string;
+    exportConfig: string;
+    importConfig: string;
+    aboutTitle: string;
+    aboutDesc: string;
+    aboutAttribution: string;
+  };
+  categories: Record<ResolverCategory, string>;
+  trust: Record<TrustTier, string>;
+  commandPalette: {
+    placeholder: string;
+    empty: string;
+    groupActions: string;
+    groupNavigation: string;
+    groupResolvers: string;
+    close: string;
+  };
+}
+
+export const MESSAGES: Record<Language, Messages> = {
+  ru: {
+    appTagline: "Windows DoH & Split-DNS",
+    nav: {
+      overview: "Обзор",
+      resolvers: "Резолверы",
+      splitDns: "Split-DNS",
+      diagnostics: "Диагностика",
+      nrptBackups: "NRPT и Бэкапы",
+      settings: "Настройки",
+    },
+    topbar: {
+      searchShortcut: "Команды и резолверы...",
+      refresh: "Обновить",
+      captivePause: "Пауза 5м (Wi-Fi)",
+      captiveResume: "Вернуть DNS",
+      panicReset: "Сброс DHCP",
+      modeNative: "OS Native DoH",
+      modeSplit: "Split-DNS Proxy",
+      vpnOn: "VPN активен",
+      vpnOff: "Прямое соединение",
+      adminBadge: "Admin",
+      standardBadge: "User",
+    },
+    overview: {
+      title: "Сетевой статус",
+      subtitle: "Нативный Windows DoH (IPv4 + IPv6) без фонового процесса — или опциональный Split-DNS прокси.",
+      activeProfile: "Активный профиль",
+      noProfile: "Системный DHCP / Ручная настройка",
+      dohStatus: "Режим шифрования DoH",
+      encryptedOnly: "Только шифрованный (DohFlags = 9)",
+      autoFallback: "Авто с откатом (DohFlags = 1)",
+      vpnStatus: "Туннель и маршрут",
+      vpnDetectedDesc: "Рекомендуются чистые Anycast DoH (Cloudflare / Google / Control D).",
+      directConnDesc: "Доступны как чистые публичные DoH, так и AI Smart-DNS профили.",
+      ipv6Guard: "Защита от IPv6-утечек",
+      ipv6Protected: "Утечек не обнаружено",
+      ipv6LeakWarn: "Открытый IPv6 DNS",
+      quickSwitch: "Быстрое переключение",
+      adaptersTitle: "Активные сетевые адаптеры",
+      colAdapter: "Адаптер",
+      colRole: "Тип",
+      colIpv4: "IPv4 DNS",
+      colIpv6: "IPv6 DNS",
+      colDoh: "DoH",
+      serviceCardTitle: "Фоновая служба Windows (опционально)",
+      serviceRunning: "Запущена · Именованный канал активен",
+      serviceStopped: "Установлена, но остановлена",
+      serviceNotInstalled: "Не установлена (Portable режим)",
+      serviceDesc: "Обеспечивает переключение без UAC, локальный Split-DNS прокси и безопасный авто-откат DNS при перезагрузке.",
+      installService: "Установить службу",
+      uninstallService: "Удалить службу",
+      applyBtn: "Применить",
+      dryRunBtn: "Предпросмотр",
+      captiveBanner: "Включена пауза Captive Portal: активен системный DHCP для авторизации в Wi-Fi.",
+      previewBannerTitle: "Режим предпросмотра (без изменений в ОС)",
+    },
+    resolvers: {
+      title: "Каталог резолверов",
+      subtitle: "35 проверенных DoH/DoT серверов с офлайн-каталогом и поддержкой персонального DoH.",
+      searchPlaceholder: "Поиск по имени, провайдеру, тегу (gemini, adblock, ipv6)...",
+      addPersonal: "Свой DoH",
+      testAll: "Проверить все",
+      testing: "Проверка...",
+      allCategories: "Все",
+      colResolver: "Резолвер",
+      colProtocol: "Транспорт и IP",
+      colLatency: "Задержка",
+      colTrust: "Доверие",
+      colActions: "Действия",
+      apply: "Применить",
+      dryRun: "Dry-Run",
+      deepProbe: "E2E Тест",
+      active: "Активен",
+      deleteCustom: "Удалить",
+      recommendedTag: "Рекомендуется",
+      dynamicBootstrap: "Авто-IP",
+      sniDisclosureTitle: "Прозрачность AI Smart-DNS (SNI-прокси)",
+      sniDisclosureBody: "Резолверы категории «AI и Dev (РФ)» направляют выбранные AI-домены через сторонний SNI-прокси (TLS сквозной, но оператор видит SNI и IP). Используйте их точечно через Split-DNS и никогда для банковских доменов.",
+      drawerTitle: "Добавить персональный DoH",
+      providerLabel: "Провайдер",
+      endpointLabel: "ID профиля или HTTPS URL",
+      displayNameLabel: "Название (опционально)",
+      deviceNameLabel: "Имя устройства (для NextDNS)",
+      saveCustom: "Сохранить профиль",
+      cancel: "Отмена",
+    },
+    splitDns: {
+      title: "Split-DNS Маршрутизация",
+      subtitle: "Локальный зашифрованный DNS-прокси (127.0.0.53:53) с маршрутизацией по доменам, подавлением AAAA/QUIC и failover 1.5с.",
+      proxyOnline: "Прокси активен",
+      proxyOffline: "Прокси остановлен",
+      startProxy: "Запустить Split-DNS",
+      stopProxy: "Остановить",
+      installRequired: "Для Split-DNS с защитой от перезагрузки установите опциональную службу DNSPlane на вкладке «Обзор».",
+      rulesTitle: "Правила маршрутизации",
+      addRule: "Добавить правило",
+      saveRules: "Сохранить правила",
+      defaultUpstream: "Базовый upstream (все остальные домены)",
+      lanBypass: "Обход LAN / корпоративных доменов (.local, .lan, .corp)",
+      blockAaaa: "Подавлять AAAA",
+      stripQuic: "Резать HTTPS/QUIC",
+      liveLogTitle: "Журнал запросов (кольцевой буфер 500 записей, только в RAM)",
+      pauseLog: "Пауза",
+      resumeLog: "Продолжить",
+      clearLog: "Очистить",
+      emptyLog: "Запросов пока нет. Запустите Split-DNS прокси, чтобы увидеть маршрутизацию в реальном времени.",
+      statsQueries: "Запросов",
+      statsCache: "Из кэша",
+      statsRules: "По правилам",
+      statsSuppressed: "AAAA/QUIC фильтр",
+    },
+    diagnostics: {
+      title: "E2E Диагностика и Аудит",
+      subtitle: "Проверка полного пути DoH → IP → TLS SNI → HTTP-статус, аудит браузерного Secure DNS и Captive Portal.",
+      runDeepProbe: "Запустить E2E проверку",
+      runBrowserAudit: "Аудит браузеров",
+      runCaptiveCheck: "Проверить Captive Portal",
+      selectResolver: "Резолвер для проверки",
+      e2eTitle: "Проверка доступности AI и Dev доменов",
+      browserTitle: "Браузерный Secure DNS (обход системного DNS)",
+      captiveTitle: "Проверка портала авторизации (Wi-Fi / Отель)",
+      colDomain: "Домен",
+      colVerdict: "Вердикт",
+      colDnsMs: "DNS",
+      colTlsMs: "TLS+HTTP",
+      colHttp: "Код",
+      colIps: "Ответные IP",
+      bypassesDns: "Обходит системный DNS",
+      followsOs: "Использует системный DNS",
+      noBrowsers: "Профили поддерживаемых браузеров не найдены.",
+      extraDomainsPlaceholder: "Доп. домены через запятую...",
+      e2eEmptyHint: "Выберите резолвер и нажмите «Запустить E2E проверку», чтобы проверить путь DoH → IP → TLS SNI → HTTP.",
+      captiveEmptyHint: "Проверяет Microsoft NCSI connecttest.txt для обнаружения порталов авторизации Wi-Fi в отелях и аэропортах.",
+    },
+    nrptBackups: {
+      title: "NRPT Политики и Резервные копии",
+      subtitle: "Безопасная очистка устаревших записей Windows NRPT и атомарное восстановление сетевых настроек.",
+      nrptTitle: "Таблица правил NRPT (DnsPolicyConfig)",
+      cleanFlagged: "Очистить проблемные правила",
+      noNrpt: "Активных записей NRPT в системе не обнаружено.",
+      backupsTitle: "Резервные копии DNS (атомарные снимки)",
+      restoreDns: "Восстановить DNS",
+      restoreWithNrpt: "DNS + NRPT",
+      noBackups: "Резервные копии появятся автоматически перед первым изменением DNS.",
+      colRule: "Правило",
+      colNamespace: "Пространство имён",
+      colServers: "Серверы",
+      colAudit: "Статус аудита",
+    },
+    settings: {
+      title: "Настройки",
+      subtitle: "Поведение движка Windows DoH, оформление, язык и синхронизация каталога.",
+      appearance: "Внешний вид",
+      themeLabel: "Цветовая тема",
+      themeDark: "Тёмная",
+      themeLight: "Светлая",
+      themeSystem: "Системная",
+      languageLabel: "Язык интерфейса",
+      dnsEngine: "Движок Windows DNS",
+      targetModeLabel: "Целевые адаптеры",
+      targetAuto: "Авто (VPN если активен, иначе физические)",
+      targetVpn: "Только VPN / TUN адаптеры",
+      targetPhysical: "Только физические Ethernet / Wi-Fi",
+      targetBoth: "И VPN, и физические адаптеры",
+      encryptedOnlyLabel: "Строгий режим Encrypted Only (DohFlags = 9)",
+      encryptedOnlyDesc: "Запрещает откат на открытый UDP/53 при использовании Windows 11 Native DoH.",
+      ipv6DohLabel: "Регистрировать IPv6 DoH шаблоны",
+      ipv6DohDesc: "Автоматически отключается для IPv4-only AI Smart-DNS профилей во избежание утечек.",
+      lanBypassLabel: "Авто-обход локальных доменов (.local, .lan, NCSI)",
+      lanBypassDesc: "Корпоративные домены Active Directory и роутера не отправляются во внешний DoH.",
+      closeToTrayLabel: "Сворачивать в трей при закрытии окна",
+      catalogSync: "Каталог и перенос конфигурации",
+      syncNow: "Обновить каталог с GitHub",
+      exportConfig: "Экспорт JSON",
+      importConfig: "Импорт JSON",
+      aboutTitle: "О программе DNSPlane",
+      aboutDesc: "Открытый Windows-менеджер зашифрованного DNS, DoH (IPv4+IPv6) и Split-DNS на Rust и Tauri v2.",
+      aboutAttribution: "Монохромная эстетика интерфейса вдохновлена проектом T3 Code (github.com/pingdotgg/t3code). DNSPlane — независимый проект с открытым исходным кодом и не аффилирован с Ping Labs.",
+    },
+    categories: {
+      "ai-access": "AI и Dev (РФ)",
+      speed: "Скорость",
+      privacy: "Приватность",
+      adblock: "Антиреклама",
+      family: "Семья",
+      domestic: "РФ Чистые",
+      custom: "Свои",
+    },
+    trust: {
+      "clean-public": "Чистый публичный",
+      "filtered-public": "С фильтрацией",
+      "third-party-sni-proxy": "Сторонний SNI-прокси",
+    },
+    commandPalette: {
+      placeholder: "Введите команду, раздел или имя резолвера...",
+      empty: "Ничего не найдено.",
+      groupActions: "Быстрые действия",
+      groupNavigation: "Навигация",
+      groupResolvers: "Применить резолвер",
+      close: "Закрыть",
+    },
+  },
+  en: {
+    appTagline: "Windows DoH & Split-DNS",
+    nav: {
+      overview: "Overview",
+      resolvers: "Resolvers",
+      splitDns: "Split-DNS",
+      diagnostics: "Diagnostics",
+      nrptBackups: "NRPT & Backups",
+      settings: "Settings",
+    },
+    topbar: {
+      searchShortcut: "Commands & resolvers...",
+      refresh: "Refresh",
+      captivePause: "Pause 5m (Wi-Fi)",
+      captiveResume: "Resume DNS",
+      panicReset: "Panic DHCP",
+      modeNative: "OS Native DoH",
+      modeSplit: "Split-DNS Proxy",
+      vpnOn: "VPN Active",
+      vpnOff: "Direct Link",
+      adminBadge: "Admin",
+      standardBadge: "User",
+    },
+    overview: {
+      title: "Network Overview",
+      subtitle: "Zero-daemon Windows Native IPv4+IPv6 DoH by default, plus optional local Split-DNS proxy.",
+      activeProfile: "Active Profile",
+      noProfile: "System DHCP / Custom OS DNS",
+      dohStatus: "DoH Enforcement",
+      encryptedOnly: "Encrypted Only (DohFlags = 9)",
+      autoFallback: "Auto with Fallback (DohFlags = 1)",
+      vpnStatus: "Tunnel & Routing",
+      vpnDetectedDesc: "Clean anycast DoH (Cloudflare / Google / Control D) recommended alongside VPN.",
+      directConnDesc: "Both clean public DoH and targeted AI Smart-DNS profiles are available.",
+      ipv6Guard: "IPv6 Leak Guard",
+      ipv6Protected: "No IPv6 DNS leaks detected",
+      ipv6LeakWarn: "Unencrypted IPv6 DNS detected",
+      quickSwitch: "Quick Switch",
+      adaptersTitle: "Active Network Adapters",
+      colAdapter: "Adapter",
+      colRole: "Role",
+      colIpv4: "IPv4 DNS",
+      colIpv6: "IPv6 DNS",
+      colDoh: "DoH",
+      serviceCardTitle: "Optional Windows Background Service",
+      serviceRunning: "Running · Named Pipe Ready",
+      serviceStopped: "Installed · Stopped",
+      serviceNotInstalled: "Not Installed (Portable Mode)",
+      serviceDesc: "Enables zero-UAC profile switching, local Split-DNS proxy, and crash/reboot-safe DNS auto-restore.",
+      installService: "Install Service",
+      uninstallService: "Uninstall Service",
+      applyBtn: "Apply",
+      dryRunBtn: "Dry-Run",
+      captiveBanner: "Captive Portal Pause is active: system DHCP restored temporarily for Wi-Fi login.",
+      previewBannerTitle: "Dry-Run Preview (no OS changes applied)",
+    },
+    resolvers: {
+      title: "Resolver Catalog",
+      subtitle: "35 verified encrypted DoH/DoT resolvers with offline-first catalog & Personal DoH support.",
+      searchPlaceholder: "Search by name, provider, tag (gemini, adblock, ipv6)...",
+      addPersonal: "Personal DoH",
+      testAll: "Probe All",
+      testing: "Probing...",
+      allCategories: "All",
+      colResolver: "Resolver",
+      colProtocol: "Transport & IPs",
+      colLatency: "Latency",
+      colTrust: "Trust Tier",
+      colActions: "Actions",
+      apply: "Apply",
+      dryRun: "Dry-Run",
+      deepProbe: "E2E Probe",
+      active: "Active",
+      deleteCustom: "Delete",
+      recommendedTag: "Recommended",
+      dynamicBootstrap: "Auto-IP",
+      sniDisclosureTitle: "AI Smart-DNS (SNI Proxy) Disclosure",
+      sniDisclosureBody: "Resolvers under AI & Dev route selected AI domains via a third-party SNI proxy (TLS remains end-to-end, but the operator observes SNI and client IP). Prefer Split-DNS scoping and never use for banking.",
+      drawerTitle: "Add Personal DoH Endpoint",
+      providerLabel: "Provider",
+      endpointLabel: "Profile ID or HTTPS URL",
+      displayNameLabel: "Display Name (optional)",
+      deviceNameLabel: "Device Label (NextDNS)",
+      saveCustom: "Save Resolver",
+      cancel: "Cancel",
+    },
+    splitDns: {
+      title: "Split-DNS Routing",
+      subtitle: "Local encrypted DNS proxy (127.0.0.53:53) with per-domain rules, AAAA/QUIC stripping, and 1.5s failover.",
+      proxyOnline: "Proxy Running",
+      proxyOffline: "Proxy Stopped",
+      startProxy: "Start Split-DNS",
+      stopProxy: "Stop Proxy",
+      installRequired: "Install the optional DNSPlane Windows Service on Overview to run Split-DNS with reboot safety.",
+      rulesTitle: "Domain Routing Rules",
+      addRule: "Add Rule",
+      saveRules: "Save Rules",
+      defaultUpstream: "Default Upstream (all other domains)",
+      lanBypass: "Bypass LAN / Active Directory domains (.local, .lan, .corp)",
+      blockAaaa: "Suppress AAAA",
+      stripQuic: "Strip HTTPS/QUIC",
+      liveLogTitle: "Live Query Log (bounded 500-entry RAM ring buffer)",
+      pauseLog: "Pause",
+      resumeLog: "Resume",
+      clearLog: "Clear",
+      emptyLog: "No queries yet. Start the Split-DNS proxy to inspect live routing decisions.",
+      statsQueries: "Queries",
+      statsCache: "Cache Hits",
+      statsRules: "Rule Matches",
+      statsSuppressed: "AAAA/QUIC Stripped",
+    },
+    diagnostics: {
+      title: "E2E Diagnostics & Audit",
+      subtitle: "End-to-end DoH → IP → TLS SNI → HTTP check, Browser Secure DNS audit, and Captive Portal detector.",
+      runDeepProbe: "Run E2E Probe",
+      runBrowserAudit: "Audit Browsers",
+      runCaptiveCheck: "Check Captive Portal",
+      selectResolver: "Target Resolver",
+      e2eTitle: "AI & Dev End-to-End Reachability",
+      browserTitle: "Browser Secure DNS Audit (System DNS Bypass Check)",
+      captiveTitle: "Captive Portal Detection",
+      colDomain: "Domain",
+      colVerdict: "Verdict",
+      colDnsMs: "DNS",
+      colTlsMs: "TLS+HTTP",
+      colHttp: "HTTP",
+      colIps: "Resolved IPs",
+      bypassesDns: "Bypasses OS DNS",
+      followsOs: "Follows OS DNS",
+      noBrowsers: "No supported browser profiles detected.",
+      extraDomainsPlaceholder: "Optional extra domains...",
+      e2eEmptyHint: "Select a resolver and run E2E Probe to test DoH → IP → TLS SNI → HTTP reachability.",
+      captiveEmptyHint: "Tests Microsoft NCSI connecttest.txt to detect hotel/airport Wi-Fi login portals.",
+    },
+    nrptBackups: {
+      title: "NRPT Policies & Backups",
+      subtitle: "Clean stale Windows NRPT overrides safely and restore atomic DNS snapshots in one click.",
+      nrptTitle: "Windows NRPT Rules (DnsPolicyConfig)",
+      cleanFlagged: "Clean Flagged Rules",
+      noNrpt: "No active NRPT rules found in the registry.",
+      backupsTitle: "DNS Backups (Atomic Snapshots)",
+      restoreDns: "Restore DNS",
+      restoreWithNrpt: "DNS + NRPT",
+      noBackups: "Backups are created automatically before any DNS or NRPT change.",
+      colRule: "Rule",
+      colNamespace: "Namespace",
+      colServers: "DNS Servers",
+      colAudit: "Audit Status",
+    },
+    settings: {
+      title: "Settings",
+      subtitle: "Windows DoH engine behavior, appearance, language, and offline-first catalog sync.",
+      appearance: "Appearance",
+      themeLabel: "Color Theme",
+      themeDark: "Dark",
+      themeLight: "Light",
+      themeSystem: "System",
+      languageLabel: "Interface Language",
+      dnsEngine: "Windows DNS Engine",
+      targetModeLabel: "Target Adapters",
+      targetAuto: "Auto (VPN if active, else Physical)",
+      targetVpn: "VPN / TUN adapters only",
+      targetPhysical: "Physical Ethernet / Wi-Fi only",
+      targetBoth: "Both VPN and Physical",
+      encryptedOnlyLabel: "Strict Encrypted Only (DohFlags = 9)",
+      encryptedOnlyDesc: "Prevents silent fallback to plaintext UDP/53 when using Windows 11 Native DoH.",
+      ipv6DohLabel: "Register IPv6 DoH Templates",
+      ipv6DohDesc: "Automatically skipped for IPv4-only AI Smart-DNS profiles to prevent IPv6 leaks.",
+      lanBypassLabel: "Auto-bypass local & corporate domains (.local, .lan, NCSI)",
+      lanBypassDesc: "Keeps local router and Active Directory queries off public DoH upstreams.",
+      closeToTrayLabel: "Minimize to system tray on window close",
+      catalogSync: "Catalog & Configuration Backup",
+      syncNow: "Sync Catalog from GitHub",
+      exportConfig: "Export JSON",
+      importConfig: "Import JSON",
+      aboutTitle: "About DNSPlane",
+      aboutDesc: "Open-source Windows encrypted DNS, IPv4+IPv6 DoH, and Split-DNS manager built in Rust & Tauri v2.",
+      aboutAttribution: "Monochrome UI aesthetic inspired by T3 Code (github.com/pingdotgg/t3code). DNSPlane is an independent open-source project and is not affiliated with Ping Labs.",
+    },
+    categories: {
+      "ai-access": "AI & Dev (RF)",
+      speed: "Speed",
+      privacy: "Privacy",
+      adblock: "AdBlock",
+      family: "Family",
+      domestic: "Regional Clean",
+      custom: "Custom",
+    },
+    trust: {
+      "clean-public": "Clean Public",
+      "filtered-public": "Filtered Public",
+      "third-party-sni-proxy": "3rd-Party SNI Proxy",
+    },
+    commandPalette: {
+      placeholder: "Type a command, view, or resolver name...",
+      empty: "No matching results.",
+      groupActions: "Quick Actions",
+      groupNavigation: "Navigation",
+      groupResolvers: "Apply Resolver",
+      close: "Close",
+    },
+  },
+};
