@@ -7,17 +7,14 @@ export type ResolverCategory =
   | "domestic"
   | "custom";
 
-export type TrustTier =
-  | "clean-public"
-  | "filtered-public"
-  | "third-party-sni-proxy";
+export type TrustTier = "clean-public" | "filtered-public" | "third-party-sni-proxy";
 
-export type AppMode = "os-native-doh" | "local-split-proxy";
+type AppMode = "os-native-doh" | "local-split-proxy";
 export type ThemeMode = "dark" | "light" | "system";
 export type Language = "ru" | "en";
 export type TargetMode = "auto" | "vpn" | "physical" | "both";
 export type ProbeGoal = "auto" | "ai-access" | "speed" | "privacy" | "adblock";
-export type ResolverStatus = "online" | "degraded" | "offline";
+type ResolverStatus = "online" | "degraded" | "offline";
 export type PersonalProvider = "nextdns" | "adguard-private" | "controld-custom" | "generic";
 
 export interface ResolverProfile {
@@ -41,7 +38,7 @@ export interface ResolverProfile {
   builtin: boolean;
 }
 
-export interface ExcludedIpEntry {
+interface ExcludedIpEntry {
   ip: string;
   label: string;
   reasonEn: string;
@@ -67,7 +64,7 @@ export interface SplitDnsRule {
   builtin: boolean;
 }
 
-export interface WindowBounds {
+interface WindowBounds {
   width: number;
   height: number;
   x?: number | null;
@@ -89,12 +86,7 @@ export interface ReleaseUpdateInfo {
   checksumsUrl?: string | null;
 }
 
-export type UpdateProgressStatus =
-  | "downloading"
-  | "verifying"
-  | "extracting"
-  | "downloaded"
-  | "error";
+type UpdateProgressStatus = "downloading" | "verifying" | "extracting" | "downloaded" | "error";
 
 export interface UpdateProgressEvent {
   status: UpdateProgressStatus;
@@ -139,7 +131,7 @@ export interface UserBundle {
   splitRules: SplitDnsRule[];
 }
 
-export interface AdapterDnsSnapshot {
+interface AdapterDnsSnapshot {
   interfaceGuid: string;
   interfaceIndex: number;
   name: string;
@@ -154,7 +146,7 @@ export interface AdapterDnsSnapshot {
   dohTemplates?: Record<string, string>;
 }
 
-export interface NrptRuleSnapshot {
+interface NrptRuleSnapshot {
   name: string;
   namespace: string[];
   genericDnsServers: string[];
@@ -171,27 +163,27 @@ export interface BackupSnapshot {
   nrptRules: NrptRuleSnapshot[];
 }
 
-export interface WindowsVersionInfo {
+interface WindowsVersionInfo {
   productName: string;
   displayVersion: string;
   buildNumber: number;
   supportsNativeDoh: boolean;
 }
 
-export interface VpnSummary {
+interface VpnSummary {
   active: boolean;
   adapters: string[];
   port53HijackLikely: boolean;
 }
 
-export interface Ipv6LeakStatus {
+interface Ipv6LeakStatus {
   hasLeakRisk: boolean;
   exposedIpv6Dns: string[];
   detailEn: string;
   detailRu: string;
 }
 
-export interface NetworkOverview {
+interface NetworkOverview {
   windows: WindowsVersionInfo;
   isElevated: boolean;
   vpn: VpnSummary;
@@ -200,13 +192,13 @@ export interface NetworkOverview {
   defaultGatewayIpv4: string | null;
 }
 
-export interface DohTemplateEntry {
+interface DohTemplateEntry {
   serverIp: string;
   template: string;
   isIpv6: boolean;
 }
 
-export interface DohStatusSummary {
+interface DohStatusSummary {
   ipv4Templates: number;
   ipv6Templates: number;
   enterpriseDohPolicy: number | null;
@@ -240,7 +232,7 @@ export interface ProxyStats {
   errors: number;
 }
 
-export type QueryAction =
+type QueryAction =
   | "rule-routed"
   | "default-routed"
   | "lan-bypass"
@@ -250,7 +242,7 @@ export type QueryAction =
   | "failover"
   | "error";
 
-export interface QueryEvent {
+interface QueryEvent {
   seq: number;
   timestamp: string;
   domain: string;
@@ -330,13 +322,12 @@ export interface DeepProbeReport {
   domains: DeepDomainResult[];
 }
 
-export type BrowserDnsMode =
+type BrowserDnsMode =
   | "system-default"
   | "disabled"
   | "automatic-secure"
   | "custom-secure"
-  | "policy-enforced"
-  | "not-installed";
+  | "policy-enforced";
 
 export type BrowserPolicyMode = "apply-doh" | "follow-system-dns" | "reset-policy";
 
@@ -359,7 +350,7 @@ export interface CaptivePortalStatus {
   detail: string;
 }
 
-export interface ApplyActionPlan {
+interface ApplyActionPlan {
   adapterName: string;
   interfaceGuid: string;
   isVpn: boolean;

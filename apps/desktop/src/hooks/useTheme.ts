@@ -62,16 +62,14 @@ export function useTheme(initialFromSettings?: ThemeMode) {
   }, []);
 
   // Two-state chrome quick toggle: selects opposite of currently rendered scheme,
-  // and reverts to system default if target matches system preference.
-  const toggleQuickTheme = useCallback(() => {
+  // reverts to system default if target matches system preference, and returns the new mode.
+  const toggleQuickTheme = useCallback((): ThemeMode => {
     const currentRendered = theme === "system" ? getSystemScheme() : theme;
     const target: "dark" | "light" = currentRendered === "dark" ? "light" : "dark";
     const osScheme = getSystemScheme();
-    if (target === osScheme) {
-      setTheme("system");
-    } else {
-      setTheme(target);
-    }
+    const next: ThemeMode = target === osScheme ? "system" : target;
+    setTheme(next);
+    return next;
   }, [theme, setTheme]);
 
   useEffect(() => {

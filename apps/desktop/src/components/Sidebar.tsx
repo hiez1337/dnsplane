@@ -9,7 +9,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import type { Messages } from "../i18n/messages";
-import { handleTitlebarPointerDown } from "../lib/windowDrag";
+import { handleTitlebarDoubleClick, handleTitlebarPointerDown } from "../lib/windowDrag";
 
 export type NavTab =
   | "overview"
@@ -80,6 +80,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div
         className="dp-brand"
         onPointerDown={(e) => handleTitlebarPointerDown(e)}
+        onDoubleClick={(e) => handleTitlebarDoubleClick(e)}
       >
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <rect
@@ -109,26 +110,50 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </svg>
         <strong className="rail-label">DNSPlane</strong>
       </div>
-      <button type="button" onClick={onSearch} className="dp-search" title={t.nav.commands} aria-label={t.nav.commands}>
-        <Search size={15} /><span className="rail-label">{t.nav.commands}</span><kbd className="rail-label">Ctrl K</kbd>
+      <button
+        type="button"
+        onClick={onSearch}
+        className="dp-search"
+        title={t.nav.commands}
+        aria-label={t.nav.commands}
+      >
+        <Search size={15} />
+        <span className="rail-label">{t.nav.commands}</span>
+        <kbd className="rail-label">Ctrl K</kbd>
       </button>
       <nav aria-label={t.nav.workspace} className="dp-navigation scroller">
         {items.map((item) => (
           <React.Fragment key={item.id}>
             {(item.id === "overview" || item.id === "diagnostics") && (
-              <div className="dp-nav-heading">{item.id === "overview" ? t.nav.workspace : t.nav.tools}</div>
+              <div className="dp-nav-heading">
+                {item.id === "overview" ? t.nav.workspace : t.nav.tools}
+              </div>
             )}
-            <button type="button" className="dp-nav-row" onClick={() => onSelect(item.id)}
-              title={item.label} aria-label={item.label} aria-current={activeTab === item.id ? "page" : undefined}>
-              {item.icon}<span className="rail-label">{item.label}</span>
-              {item.badge !== undefined && <span className="dp-nav-count rail-label" data-tone={item.badgeTone}>{item.badge}</span>}
+            <button
+              type="button"
+              className="dp-nav-row"
+              onClick={() => onSelect(item.id)}
+              title={item.label}
+              aria-label={item.label}
+              aria-current={activeTab === item.id ? "page" : undefined}
+            >
+              {item.icon}
+              <span className="rail-label">{item.label}</span>
+              {item.badge !== undefined && (
+                <span className="dp-nav-count rail-label" data-tone={item.badgeTone}>
+                  {item.badge}
+                </span>
+              )}
             </button>
           </React.Fragment>
         ))}
       </nav>
       <div className="dp-sidebar-profile" title={activeResolverName ?? "DHCP"}>
-        <Globe size={16} /><div className="rail-label"><small>{t.overview.activeProfile}</small>
-        <strong>{activeResolverName ?? "DHCP"}</strong></div>
+        <Globe size={16} />
+        <div className="rail-label">
+          <small>{t.overview.activeProfile}</small>
+          <strong>{activeResolverName ?? "DHCP"}</strong>
+        </div>
       </div>
     </aside>
   );

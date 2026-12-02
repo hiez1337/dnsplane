@@ -1,9 +1,10 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowRight, RotateCcw, Search, ShieldCheck, X } from "lucide-react";
 import type { ResolverProfile } from "../types/ipc";
 import type { Messages } from "../i18n/messages";
 import type { NavTab } from "./Sidebar";
 import { ProviderIcon } from "./ProviderIcon";
+import { useModalDialog } from "../hooks/useModalDialog";
 
 interface CommandPaletteProps {
   open: boolean;
@@ -16,9 +17,11 @@ interface CommandPaletteProps {
   onProbeAll: () => void;
 }
 
+type PaletteGroup = "actions" | "navigation" | "resolvers";
+
 interface PaletteItem {
   id: string;
-  group: "actions" | "navigation" | "resolvers";
+  group: PaletteGroup;
   label: string;
   sublabel?: string;
   icon?: React.ReactNode;
@@ -35,64 +38,21 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onPanicReset,
   onProbeAll,
 }) => {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const programmaticCloseRef = useRef(false);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const titleId = useId();
+  const inputId = useId();
+  const listboxId = useId();
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
 
-  // Sync open state with native <dialog>.showModal() + StrictMode-safe cleanup
-  useEffect(() => {
-    const dlg = dialogRef.current;
-    if (!dlg) return;
-    if (open && !dlg.open) {
-      setQuery("");
-      setSelectedIndex(0);
-      dlg.showModal();
-      requestAnimationFrame(() => inputRef.current?.focus());
-    } else if (!open && dlg.open) {
-      programmaticCloseRef.current = true;
-      dlg.close();
-    }
-    return () => {
-      if (dlg.open) {
-        programmaticCloseRef.current = true;
-        dlg.close();
-      }
-    };
-  }, [open]);
+  const handleOpen = useCallback(() => {
+    setQuery("");
+    setSelectedIndex(0);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, []);
 
-  useEffect(() => {
-    const dlg = dialogRef.current;
-    if (!dlg) return;
-    const onNativeClose = () => {
-      if (programmaticCloseRef.current) {
-        programmaticCloseRef.current = false;
-        return;
-      }
-      onClose();
-    };
-    dlg.addEventListener("close", onNativeClose);
-
-    // Fallback for browsers without <dialog closedby="any">
-    const onBackdropClick = (event: MouseEvent) => {
-      if ("closedBy" in HTMLDialogElement.prototype) return;
-      if (event.target !== dlg) return;
-      const rect = dlg.getBoundingClientRect();
-      const inside =
-        rect.top <= event.clientY &&
-        event.clientY <= rect.top + rect.height &&
-        rect.left <= event.clientX &&
-        event.clientX <= rect.left + rect.width;
-      if (!inside) dlg.close();
-    };
-    dlg.addEventListener("click", onBackdropClick);
-    return () => {
-      dlg.removeEventListener("close", onNativeClose);
-      dlg.removeEventListener("click", onBackdropClick);
-    };
-  }, [onClose]);
+  const dialogRef = useModalDialog({ open, onClose, onOpen: handleOpen });
 
   const items = useMemo<PaletteItem[]>(() => {
     const base: PaletteItem[] = [
@@ -100,7 +60,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: "act-probe",
         group: "actions",
         label: t.resolvers.testAll,
-        sublabel: "DoH latency matrix",
+        sublabel: t.commandPalette.probeSublabel,
         icon: <ShieldCheck size={14} />,
         run: () => {
           onNavigate("resolvers");
@@ -111,7 +71,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: "act-reset",
         group: "actions",
         label: t.topbar.panicReset,
-        sublabel: "DHCP + Flush cache",
+        sublabel: t.commandPalette.resetSublabel,
         icon: <RotateCcw size={14} />,
         run: onPanicReset,
       },
@@ -147,27 +107,45 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       .filter(
         (item) =>
           item.label.toLowerCase().includes(q) ||
-          (item.sublabel && item.sublabel.toLowerCase().includes(q))
+          (item.sublabel && item.sublabel.toLowerCase().includes(q)),
       )
       .slice(0, 18);
   }, [query, resolvers, t, onApplyResolver, onNavigate, onPanicReset, onProbeAll]);
 
+  const groupLabels: Record<PaletteGroup, string> = {
+    actions: t.commandPalette.groupActions,
+    navigation: t.commandPalette.groupNavigation,
+    resolvers: t.commandPalette.groupResolvers,
+  };
+
   useEffect(() => {
-    setSelectedIndex(0);
-  }, [query]);
+    if (!open || items.length === 0) return;
+    const activeEl = listRef.current?.querySelector<HTMLElement>(
+      `[data-palette-index="${selectedIndex}"]`,
+    );
+    if (activeEl && typeof activeEl.scrollIntoView === "function") {
+      activeEl.scrollIntoView({ block: "nearest" });
+    }
+  }, [open, selectedIndex, items.length]);
+
+  const activeItem = items[selectedIndex];
+  const activeOptionId = activeItem ? `${listboxId}-opt-${activeItem.id}` : undefined;
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    const target = e.target as Node | null;
+    const inInputOrList =
+      target === inputRef.current || Boolean(target && listRef.current?.contains(target));
+
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setSelectedIndex((i) => Math.min(i + 1, Math.max(items.length - 1, 0)));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setSelectedIndex((i) => Math.max(i - 1, 0));
-    } else if (e.key === "Enter" && items[selectedIndex]) {
+    } else if (e.key === "Enter" && inInputOrList && activeItem) {
       e.preventDefault();
-      const target = items[selectedIndex];
       onClose();
-      target.run();
+      activeItem.run();
     }
   };
 
@@ -184,14 +162,22 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           className="flex items-center gap-2.5 px-3.5 h-12"
         >
           <Search size={15} style={{ color: "var(--text-muted)" }} />
-          <label id={titleId} htmlFor="dp-palette-input" className="sr-only">
+          <label id={titleId} htmlFor={inputId} className="sr-only">
             {t.commandPalette.placeholder}
           </label>
           <input
-            id="dp-palette-input"
+            id={inputId}
             ref={inputRef}
+            role="combobox"
+            aria-expanded={open}
+            aria-controls={listboxId}
+            aria-activedescendant={activeOptionId}
+            aria-autocomplete="list"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelectedIndex(0);
+            }}
             placeholder={t.commandPalette.placeholder}
             className="flex-1 bg-transparent border-0 outline-none text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
           />
@@ -205,7 +191,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           </button>
         </div>
 
-        <div className="max-h-80 overflow-y-auto scroller p-2 space-y-1">
+        <div
+          ref={listRef}
+          id={listboxId}
+          role="listbox"
+          aria-labelledby={titleId}
+          className="max-h-80 overflow-y-auto scroller p-2 space-y-1"
+        >
           {items.length === 0 ? (
             <div style={{ color: "var(--text-muted)" }} className="py-8 text-center text-[13px]">
               {t.commandPalette.empty}
@@ -213,38 +205,54 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           ) : (
             items.map((item, idx) => {
               const active = idx === selectedIndex;
+              const prevGroup = idx > 0 ? items[idx - 1]?.group : null;
+              const showGroupHeading = item.group !== prevGroup;
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onMouseEnter={() => setSelectedIndex(idx)}
-                  onClick={() => {
-                    onClose();
-                    item.run();
-                  }}
-                  style={{
-                    backgroundColor: active ? "var(--surface-hover)" : "transparent",
-                    borderRadius: "var(--control-radius)",
-                  }}
-                  className="w-full flex items-center justify-between gap-3 px-2.5 h-9 border-0 cursor-pointer text-left text-[13px]"
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <span className="shrink-0" style={{ color: "var(--text-secondary)" }}>
-                      {item.icon}
-                    </span>
-                    <span className="truncate font-medium text-[var(--text-primary)]">
-                      {item.label}
-                    </span>
-                  </span>
-                  {item.sublabel && (
-                    <span
+                <React.Fragment key={item.id}>
+                  {showGroupHeading && (
+                    <div
+                      role="presentation"
                       style={{ color: "var(--text-muted)" }}
-                      className="mono text-[11px] truncate max-w-56"
+                      className="px-2.5 pt-2 pb-1 first:pt-1 text-[10.5px] font-semibold uppercase tracking-wider"
                     >
-                      {item.sublabel}
-                    </span>
+                      {groupLabels[item.group]}
+                    </div>
                   )}
-                </button>
+                  <button
+                    id={`${listboxId}-opt-${item.id}`}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    data-palette-index={idx}
+                    onMouseEnter={() => setSelectedIndex(idx)}
+                    onClick={() => {
+                      onClose();
+                      item.run();
+                    }}
+                    style={{
+                      backgroundColor: active ? "var(--surface-hover)" : "transparent",
+                      borderRadius: "var(--control-radius)",
+                    }}
+                    className="w-full flex items-center justify-between gap-3 px-2.5 h-9 border-0 cursor-pointer text-left text-[13px]"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span className="shrink-0" style={{ color: "var(--text-secondary)" }}>
+                        {item.icon}
+                      </span>
+                      <span className="truncate font-medium text-[var(--text-primary)]">
+                        {item.label}
+                      </span>
+                    </span>
+                    {item.sublabel && (
+                      <span
+                        style={{ color: "var(--text-muted)" }}
+                        className="mono text-[11px] truncate max-w-56"
+                      >
+                        {item.sublabel}
+                      </span>
+                    )}
+                  </button>
+                </React.Fragment>
               );
             })
           )}

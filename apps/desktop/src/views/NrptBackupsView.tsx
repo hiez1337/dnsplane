@@ -1,7 +1,14 @@
-import React, { useId } from "react";
+import type React from "react";
+import { useId } from "react";
 import { RotateCcw, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
 import type { BackupSnapshot, NrptAuditReport } from "../types/ipc";
 import type { Messages } from "../i18n/messages";
+
+function formatBackupDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso || "—";
+  return date.toLocaleString();
+}
 
 interface NrptBackupsViewProps {
   t: Messages;
@@ -44,12 +51,13 @@ export const NrptBackupsView: React.FC<NrptBackupsViewProps> = ({
             <span
               className="dp-badge mono"
               style={{
-                backgroundColor:
-                  nrpt.flaggedCount > 0 ? "var(--warning-bg)" : "var(--success-bg)",
+                backgroundColor: nrpt.flaggedCount > 0 ? "var(--warning-bg)" : "var(--success-bg)",
                 color: nrpt.flaggedCount > 0 ? "var(--warning)" : "var(--success)",
               }}
             >
-              {nrpt.flaggedCount > 0 ? `${nrpt.flaggedCount} flagged` : `${nrpt.totalRules} clean`}
+              {nrpt.flaggedCount > 0
+                ? `${nrpt.flaggedCount} ${t.nrptBackups.flaggedCountSuffix}`
+                : `${nrpt.totalRules} ${t.nrptBackups.cleanCountSuffix}`}
             </span>
           </div>
 
@@ -150,11 +158,12 @@ export const NrptBackupsView: React.FC<NrptBackupsViewProps> = ({
                   <div className="flex items-center gap-2">
                     <span className="font-semibold text-[13px]">{b.label}</span>
                     <span className="mono text-[11px]" style={{ color: "var(--text-muted)" }}>
-                      {new Date(b.createdAt).toLocaleString()}
+                      {formatBackupDate(b.createdAt)}
                     </span>
                   </div>
                   <div className="mono text-[11.5px]" style={{ color: "var(--text-muted)" }}>
-                    {b.adapters.length} adapters · {b.nrptRules.length} NRPT rules · ID: {b.id}
+                    {b.adapters.length} {t.nrptBackups.adaptersUnit} · {b.nrptRules.length}{" "}
+                    {t.nrptBackups.nrptRulesUnit} · ID: {b.id}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">

@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import type React from "react";
+import { useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 
 export type ToastKind = "ok" | "err" | "info";
@@ -50,11 +51,7 @@ const ToastCard: React.FC<{
         ) : toast.kind === "info" ? (
           <Info size={14} className="shrink-0 mt-0.5" />
         ) : (
-          <CheckCircle2
-            size={14}
-            className="shrink-0 mt-0.5"
-            style={{ color: "var(--success)" }}
-          />
+          <CheckCircle2 size={14} className="shrink-0 mt-0.5" style={{ color: "var(--success)" }} />
         )}
         <div className="min-w-0 flex-1">
           <div className="break-words">{toast.text}</div>
@@ -94,12 +91,7 @@ export const ToastHost: React.FC<ToastHostProps> = ({
   return (
     <div className="dp-toast-stack" aria-live="polite">
       {toasts.map((toast) => (
-        <ToastCard
-          key={toast.id}
-          toast={toast}
-          onDismiss={onDismiss}
-          dismissLabel={dismissLabel}
-        />
+        <ToastCard key={toast.id} toast={toast} onDismiss={onDismiss} dismissLabel={dismissLabel} />
       ))}
     </div>
   );

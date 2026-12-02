@@ -1,4 +1,5 @@
-import React, { useId } from "react";
+import type React from "react";
+import { useId } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -9,12 +10,7 @@ import {
   ShieldAlert,
   Trash2,
 } from "lucide-react";
-import type {
-  ApplyOutcome,
-  FullStatusPayload,
-  Language,
-  ResolverProfile,
-} from "../types/ipc";
+import type { ApplyOutcome, FullStatusPayload, Language, ResolverProfile } from "../types/ipc";
 import type { Messages } from "../i18n/messages";
 import { ProviderIcon } from "../components/ProviderIcon";
 
@@ -46,8 +42,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onResumeCaptive,
 }) => {
   const tableCaptionId = useId();
-  const activeProfile =
-    resolvers.find((r) => r.id === status.settings.activeResolverId) ?? null;
+  const isAnyBusy = busyId !== null;
+  const activeProfile = resolvers.find((r) => r.id === status.settings.activeResolverId) ?? null;
 
   const quickList = status.settings.favoriteResolverIds
     .map((id) => resolvers.find((r) => r.id === id))
@@ -73,7 +69,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             {status.network.windows.productName} {status.network.windows.displayVersion}
           </span>
           <span>·</span>
-          <span>Build {status.network.windows.buildNumber}</span>
+          <span>
+            {t.overview.buildPrefix} {status.network.windows.buildNumber}
+          </span>
         </div>
       </div>
 
@@ -92,7 +90,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <AlertTriangle size={15} />
             {t.overview.captiveBanner}
           </span>
-          <button type="button" onClick={onResumeCaptive} className="dp-btn h-7 text-[12px]">
+          <button
+            type="button"
+            disabled={isAnyBusy}
+            onClick={onResumeCaptive}
+            className="dp-btn h-7 text-[12px]"
+          >
             {t.topbar.captiveResume}
           </button>
         </div>
@@ -119,13 +122,17 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <button
               type="button"
               onClick={onDismissPreview}
+              aria-label={t.toasts.dismiss}
+              title={t.toasts.dismiss}
               className="dp-btn dp-btn-ghost h-6 px-2 text-[11px]"
             >
               ×
             </button>
           </div>
           <div className="space-y-1.5 text-[12px] mono">
-            {dryRunPreview.warnings.map((warning) => <p key={warning}>{warning}</p>)}
+            {dryRunPreview.warnings.map((warning) => (
+              <p key={warning}>{warning}</p>
+            ))}
             {dryRunPreview.actions.map((act) => (
               <div
                 key={act.interfaceGuid}
@@ -156,7 +163,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </span>
           </div>
           <div style={{ color: "var(--text-muted)" }} className="mono text-[11px] truncate">
-            {activeProfile ? activeProfile.dohUrl : `${status.doh.ipv4Templates} IPv4 · ${status.doh.ipv6Templates} IPv6 DoH`}
+            {activeProfile
+              ? activeProfile.dohUrl
+              : `${status.doh.ipv4Templates} IPv4 · ${status.doh.ipv6Templates} IPv6 DoH`}
           </div>
         </div>
 
@@ -173,7 +182,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </span>
           </div>
           <div style={{ color: "var(--text-muted)" }} className="mono text-[11px]">
-            Win11 Native DoH: {status.network.windows.supportsNativeDoh ? "Ready" : "Legacy OS"}
+            Win11 Native DoH:{" "}
+            {status.network.windows.supportsNativeDoh
+              ? t.overview.nativeDohReady
+              : t.overview.nativeDohLegacy}
           </div>
         </div>
 
@@ -185,9 +197,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <span
               className="status-dot"
               style={{
-                backgroundColor: status.network.vpn.active
-                  ? "var(--warning)"
-                  : "var(--success)",
+                backgroundColor: status.network.vpn.active ? "var(--warning)" : "var(--success)",
               }}
             />
             <span className="text-[14px] font-semibold">
@@ -197,9 +207,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </span>
           </div>
           <div style={{ color: "var(--text-muted)" }} className="text-[11.5px] leading-snug">
-            {status.network.vpn.active
-              ? t.overview.vpnDetectedDesc
-              : t.overview.directConnDesc}
+            {status.network.vpn.active ? t.overview.vpnDetectedDesc : t.overview.directConnDesc}
           </div>
         </div>
 
@@ -220,9 +228,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </span>
           </div>
           <div style={{ color: "var(--text-muted)" }} className="text-[11.5px] leading-snug">
-            {lang === "ru"
-              ? status.network.ipv6Leak.detailRu
-              : status.network.ipv6Leak.detailEn}
+            {lang === "ru" ? status.network.ipv6Leak.detailRu : status.network.ipv6Leak.detailEn}
           </div>
         </div>
       </div>
@@ -235,13 +241,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         <div className="dp-resolver-list">
           {fallbackQuick.map((r) => {
             const isActive = status.settings.activeResolverId === r.id;
-            const isBusy = busyId === r.id;
             return (
-              <div
-                key={r.id}
-                className="dp-resolver-row"
-                data-active={isActive}
-              >
+              <div key={r.id} className="dp-resolver-row" data-active={isActive}>
                 <div className="space-y-1">
                   <div className="flex items-center gap-2 min-w-0">
                     <ProviderIcon iconId={r.iconId} size={20} />
@@ -269,7 +270,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    disabled={isBusy}
+                    disabled={isAnyBusy}
                     onClick={() => onApplyResolver(r.id, false)}
                     className={`dp-btn flex-1 h-7.5 text-[12px] ${isActive ? "" : "dp-btn-primary"}`}
                   >
@@ -278,7 +279,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={isBusy}
+                    disabled={isAnyBusy}
                     onClick={() => onApplyResolver(r.id, true)}
                     className="dp-btn h-7.5 px-2.5 text-[11.5px]"
                     title={t.overview.dryRunBtn}
@@ -342,22 +343,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                           color: ad.isVpn ? "var(--warning)" : "var(--text-secondary)",
                         }}
                       >
-                        {ad.isVpn ? "VPN / TUN" : "Physical"}
+                        {ad.isVpn ? "VPN / TUN" : t.overview.rolePhysical}
                       </span>
                     </td>
                     <td data-label={t.overview.colIpv4} className="mono text-[12px] selectable">
-                      {ad.ipv4Dns.length > 0
-                        ? ad.ipv4Dns.join(", ")
-                        : ad.ipv4Dhcp
-                          ? "DHCP"
-                          : "—"}
+                      {ad.ipv4Dns.length > 0 ? ad.ipv4Dns.join(", ") : ad.ipv4Dhcp ? "DHCP" : "—"}
                     </td>
                     <td data-label={t.overview.colIpv6} className="mono text-[12px] selectable">
-                      {ad.ipv6Dns.length > 0
-                        ? ad.ipv6Dns.join(", ")
-                        : ad.ipv6Dhcp
-                          ? "DHCP"
-                          : "—"}
+                      {ad.ipv6Dns.length > 0 ? ad.ipv6Dns.join(", ") : ad.ipv6Dhcp ? "DHCP" : "—"}
                     </td>
                     <td data-label={t.overview.colDoh}>
                       <span
@@ -375,7 +368,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                               : "var(--text-muted)",
                         }}
                       >
-                        {hasEncrypted ? "DoH (9)" : hasAuto ? "DoH (1)" : "Plain"}
+                        {hasEncrypted ? "DoH (9)" : hasAuto ? "DoH (1)" : t.overview.dohPlain}
                       </span>
                     </td>
                   </tr>
@@ -415,11 +408,21 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
         <div className="flex items-center gap-2">
           {!status.service.installed ? (
-            <button type="button" onClick={onInstallService} className="dp-btn dp-btn-primary">
+            <button
+              type="button"
+              disabled={isAnyBusy}
+              onClick={onInstallService}
+              className="dp-btn dp-btn-primary"
+            >
               {t.overview.installService}
             </button>
           ) : (
-            <button type="button" onClick={onUninstallService} className="dp-btn dp-btn-danger">
+            <button
+              type="button"
+              disabled={isAnyBusy}
+              onClick={onUninstallService}
+              className="dp-btn dp-btn-danger"
+            >
               <Trash2 size={13} />
               {t.overview.uninstallService}
             </button>

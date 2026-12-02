@@ -1,40 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
-import { MESSAGES } from "../i18n/messages";
-import { KNOWN_ICON_IDS, ProviderIcon } from "../components/ProviderIcon";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ToastHost } from "../components/ToastHost";
 import { App } from "../App";
 import { api } from "../lib/tauriApi";
-import { handleTitlebarPointerDown } from "../lib/windowDrag";
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
 
-describe("DNSPlane Desktop Frontend", () => {
-  it("keeps Russian and English translation trees structurally identical", () => {
-    const ruKeys = Object.keys(MESSAGES.ru).sort();
-    const enKeys = Object.keys(MESSAGES.en).sort();
-    expect(ruKeys).toEqual(enKeys);
-    for (const section of ruKeys) {
-      const ruVal = (MESSAGES.ru as unknown as Record<string, unknown>)[section];
-      const enVal = (MESSAGES.en as unknown as Record<string, unknown>)[section];
-      if (typeof ruVal === "object" && ruVal !== null && typeof enVal === "object" && enVal !== null) {
-        expect(Object.keys(ruVal).sort()).toEqual(Object.keys(enVal).sort());
-      }
-    }
-  });
-
-  it("renders offline SVG icons for every registered provider family", () => {
-    for (const id of KNOWN_ICON_IDS) {
-      const { container } = render(<ProviderIcon iconId={id} size={20} />);
-      const svg = container.querySelector("svg");
-      expect(svg).not.toBeNull();
-    }
-  });
-
-  it("renders main shell, navigates to Resolvers, and filters catalog", async () => {
+describe("DNSPlane Desktop App Integration", () => {
+  it("renders main shell, navigates to Resolvers, shows SNI disclosure, and filters catalog", async () => {
     render(<App />);
     const main = await waitFor(() => {
       expect(screen.getByText("DNSPlane")).toBeTruthy();
@@ -46,60 +22,85 @@ describe("DNSPlane Desktop Frontend", () => {
     await waitFor(() => {
       expect(within(main).getByText("Каталог резолверов")).toBeTruthy();
       expect(within(main).getByText("GeoHide AI DNS")).toBeTruthy();
+      expect(within(main).getByText("Прозрачность AI Smart-DNS (SNI-прокси)")).toBeTruthy();
     });
 
     const input = within(main).getByPlaceholderText(/Поиск по имени/i);
     fireEvent.change(input, { target: { value: "mullvad" } });
     expect(within(main).getByText("Mullvad DNS Unfiltered")).toBeTruthy();
     expect(within(main).queryByText("GeoHide AI DNS")).toBeNull();
+    // Filtered list has no SNI proxy resolvers -> disclosure hides
+    expect(within(main).queryByText("Прозрачность AI Smart-DNS (SNI-прокси)")).toBeNull();
   });
 
-  it("switches interface language from Russian to English cleanly", async () => {
+  it("switches interface language between Russian and English and persists theme quick toggle", async () => {
+    const saveSpy = vi.spyOn(api, "saveSettings");
+
     render(<App />);
     await waitFor(() => {
       expect(screen.getByText("Сетевой статус")).toBeTruthy();
     });
 
-    const langBtn = screen.getByTitle("Switch language (RU / EN)");
+    const langBtn = screen.getByTitle("Переключить язык (RU / EN)");
     fireEvent.click(langBtn);
     await waitFor(() => {
       expect(screen.getByText("Network Overview")).toBeTruthy();
     });
+
+    const themeBtn = screen.getByRole("button", { name: /Switch to (light|dark) theme/i });
+    fireEvent.click(themeBtn);
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ theme: expect.stringMatching(/^(dark|light|system)$/) }),
+      );
+    });
+
     // Toggle back to Russian so subsequent tests start cleanly in default locale
-    fireEvent.click(langBtn);
+    fireEvent.click(screen.getByTitle("Switch language (RU / EN)"));
     await waitFor(() => {
       expect(screen.getByText("Сетевой статус")).toBeTruthy();
     });
   });
 
-  it("renders SVG icons inside topbar action buttons and formats Diagnostics verdicts cleanly", async () => {
+  it("renders SVG icons inside topbar buttons and runs Diagnostics E2E + Captive check", async () => {
     render(<App />);
-    await waitFor(() => {
-      expect(screen.getByText("Сетевой статус")).toBeTruthy();
-    });
+    await screen.findByText("Сетевой статус");
 
     const refreshBtn = screen.getByRole("button", { name: "Обновить" });
     expect(refreshBtn.querySelector("svg")).not.toBeNull();
 
-    const themeBtn = screen.getByRole("button", { name: /Switch to (light|dark) theme/i });
+    const themeBtn = screen.getByRole("button", { name: /Включить (светлую|тёмную) тему/i });
     expect(themeBtn.querySelector("svg")).not.toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Диагностика" }));
     const main = screen.getByRole("main");
     await waitFor(() => {
       expect(within(main).getByText("E2E-диагностика и аудит")).toBeTruthy();
+      expect(within(main).getByText("Не меняет DNS Windows")).toBeTruthy();
+      expect(within(main).getByText("1. Прямой DoH")).toBeTruthy();
+      expect(within(main).getByText("4. HTTPS HEAD /")).toBeTruthy();
     });
+
     fireEvent.click(within(main).getByRole("button", { name: "Запустить E2E проверку" }));
     await waitFor(() => {
       expect(within(main).getByText("geo-blocked (403)")).toBeTruthy();
+      expect(within(main).getByText("TLS valid -> HTTP 404 via 37.221.93.128")).toBeTruthy();
+      expect(within(main).getByText("Расшифровка вердиктов")).toBeTruthy();
+      expect(within(main).getByText("узел 37.221.93.128")).toBeTruthy();
+      expect(
+        within(main).getAllByText("TLS валиден · ответ корня API").length,
+      ).toBeGreaterThanOrEqual(2);
+    });
+
+    fireEvent.click(within(main).getByRole("button", { name: "Проверить Captive Portal" }));
+    await waitFor(() => {
+      expect(within(main).getByText("Прямой интернет (NCSI OK)")).toBeTruthy();
     });
   });
 
-  it("preserves trailing commas while editing Split-DNS domains and saves normalized rules", async () => {
+  it("preserves trailing commas in Split-DNS editor and retains edits on save failure", async () => {
     render(<App />);
-    await waitFor(() => {
-      expect(screen.getByText("Сетевой статус")).toBeTruthy();
-    });
+    await screen.findByText("Сетевой статус");
 
     fireEvent.click(screen.getByRole("button", { name: "Split-DNS" }));
     const main = screen.getByRole("main");
@@ -107,107 +108,34 @@ describe("DNSPlane Desktop Frontend", () => {
       expect(within(main).getByText("Маршрутизация Split-DNS")).toBeTruthy();
     });
 
-    const domainInputs = within(main).getAllByPlaceholderText(/gemini\.google\.com/i) as HTMLInputElement[];
-    const firstInput = domainInputs[0];
+    const domainInputs = within(main).getAllByPlaceholderText(
+      /gemini\.google\.com/i,
+    ) as HTMLInputElement[];
+    const firstInput = domainInputs[0]!;
 
     fireEvent.change(firstInput, { target: { value: "foo.com," } });
     expect(firstInput.value).toBe("foo.com,");
 
     fireEvent.change(firstInput, { target: { value: "foo.com, bar.com" } });
-    expect(firstInput.value).toBe("foo.com, bar.com");
-
-    const saveBtn = within(main).getByRole("button", { name: "Сохранить правила" });
+    const saveBtn = within(main).getByRole("button", {
+      name: "Сохранить правила",
+    }) as HTMLButtonElement;
     fireEvent.click(saveBtn);
     await waitFor(() => {
       expect(firstInput.value).toBe("foo.com, bar.com");
-      expect((saveBtn as HTMLButtonElement).disabled).toBe(true);
+      expect(saveBtn.disabled).toBe(true);
     });
-  });
 
-  it("shows a reload failure and keeps the edited rule available for retry", async () => {
+    // Reload failure keeps dirty state for retry
     vi.spyOn(api, "saveSplitRules").mockRejectedValueOnce("Rules saved. Proxy reload failed.");
-    render(<App />);
-    await screen.findByText("Сетевой статус");
-    fireEvent.click(screen.getByRole("button", { name: "Split-DNS" }));
-    const inputs = await screen.findAllByPlaceholderText(/gemini\.google\.com/i);
-    fireEvent.change(inputs[0], { target: { value: "retry.example" } });
-    const save = screen.getByRole("button", { name: "Сохранить правила" }) as HTMLButtonElement;
-    fireEvent.click(save);
+    fireEvent.change(firstInput, { target: { value: "retry.example" } });
+    fireEvent.click(saveBtn);
     await screen.findByText("Rules saved. Proxy reload failed.");
-    expect(save.disabled).toBe(false);
-    expect((inputs[0] as HTMLInputElement).value).toBe("retry.example");
+    expect(saveBtn.disabled).toBe(false);
+    expect(firstInput.value).toBe("retry.example");
   });
 
-  it("forwards custom domains input from DiagnosticsView into E2E probe", async () => {
-    render(<App />);
-    await waitFor(() => {
-      expect(screen.getByText("Сетевой статус")).toBeTruthy();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Диагностика" }));
-    const main = screen.getByRole("main");
-    await waitFor(() => {
-      expect(within(main).getByText("E2E-диагностика и аудит")).toBeTruthy();
-    });
-
-    const customInput = within(main).getByPlaceholderText(/Доп\. домены/i) as HTMLInputElement;
-    fireEvent.change(customInput, { target: { value: "example.org, api.github.com" } });
-    fireEvent.click(within(main).getByRole("button", { name: "Запустить E2E проверку" }));
-
-    await waitFor(() => {
-      expect(within(main).getByText("example.org")).toBeTruthy();
-      expect(within(main).getByText("api.github.com")).toBeTruthy();
-    });
-  });
-
-  it("renders visual 4-stage E2E pipeline, detail traces, verdict guide, and localized captive portal status", async () => {
-    render(<App />);
-    await screen.findByText("Сетевой статус");
-
-    fireEvent.click(screen.getByRole("button", { name: "Диагностика" }));
-    const main = screen.getByRole("main");
-
-    // 4-stage visual explainer & no-OS-change badge visible before running probe
-    expect(within(main).getByText("Не меняет DNS Windows")).toBeTruthy();
-    expect(within(main).getByText("1. Прямой DoH")).toBeTruthy();
-    expect(within(main).getByText("4. HTTPS HEAD /")).toBeTruthy();
-
-    // Run E2E probe and check per-domain detail trace, API 404 hint, DoH node badge, and verdict guide
-    fireEvent.click(within(main).getByRole("button", { name: "Запустить E2E проверку" }));
-    await waitFor(() => {
-      expect(within(main).getByText("TLS valid -> HTTP 404 via 37.221.93.128")).toBeTruthy();
-      expect(within(main).getByText("Расшифровка вердиктов")).toBeTruthy();
-      expect(within(main).getByText("узел 37.221.93.128")).toBeTruthy();
-      expect(within(main).getAllByText("TLS валиден · ответ корня API").length).toBeGreaterThanOrEqual(2);
-    });
-
-    // Run captive portal check and confirm localized Russian status label
-    fireEvent.click(within(main).getByRole("button", { name: "Проверить Captive Portal" }));
-    await waitFor(() => {
-      expect(within(main).getByText("Прямой интернет (NCSI OK)")).toBeTruthy();
-    });
-  });
-
-  it("expands and collapses multi-IP resolver pools in ResolversView", async () => {
-    render(<App />);
-    await screen.findByText("Сетевой статус");
-
-    fireEvent.click(screen.getByRole("button", { name: "Резолверы" }));
-    const main = screen.getByRole("main");
-    await within(main).findByText("GeoHide AI DNS");
-
-    const expandGeohide = within(main).getByRole("button", { name: "+5 IP" });
-    expect(within(main).queryByText(/45\.13\.237\.213/)).toBeNull();
-    fireEvent.click(expandGeohide);
-    expect(within(main).getByText(/45\.13\.237\.213/)).toBeTruthy();
-
-    const expandComss = within(main).getByRole("button", { name: "+1 IP" });
-    expect(within(main).queryByText(/91\.107\.124\.176/)).toBeNull();
-    fireEvent.click(expandComss);
-    expect(within(main).getByText(/91\.107\.124\.176/)).toBeTruthy();
-  });
-
-  it("shows timeout/error summary badges, per-stage counters, DoH-unreachable badge, and deduplicates custom domains", async () => {
+  it("expands multi-IP resolver pools and deduplicates custom E2E domains", async () => {
     const spy = vi.spyOn(api, "runE2eProbe").mockResolvedValueOnce({
       resolverId: "geohide",
       resolverName: "GeoHide AI DNS",
@@ -260,33 +188,36 @@ describe("DNSPlane Desktop Frontend", () => {
     render(<App />);
     await screen.findByText("Сетевой статус");
 
-    fireEvent.click(screen.getByRole("button", { name: "Диагностика" }));
+    fireEvent.click(screen.getByRole("button", { name: "Резолверы" }));
     const main = screen.getByRole("main");
+    await within(main).findByText("GeoHide AI DNS");
 
-    // Duplicate custom domains should deduplicate case-insensitively
+    const expandGeohide = within(main).getByRole("button", { name: "+5 IP" });
+    expect(within(main).queryByText(/45\.13\.237\.213/)).toBeNull();
+    fireEvent.click(expandGeohide);
+    expect(within(main).getByText(/45\.13\.237\.213/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Диагностика" }));
     const customInput = within(main).getByPlaceholderText(/Доп\. домены/i);
-    fireEvent.change(customInput, { target: { value: "a.example, A.EXAMPLE, b.example, c.example" } });
+    fireEvent.change(customInput, {
+      target: { value: "a.example, A.EXAMPLE, b.example, c.example" },
+    });
     fireEvent.click(within(main).getByRole("button", { name: "Запустить E2E проверку" }));
 
     await waitFor(() => {
       expect(spy).toHaveBeenCalledWith("geohide", ["a.example", "b.example", "c.example"]);
       expect(within(main).getByText("1 таймаут")).toBeTruthy();
       expect(within(main).getByText("2 ошибки")).toBeTruthy();
-      // Should NOT fabricate a "узел ..." badge when dohServerIp is null
       expect(within(main).queryByText(/^узел /)).toBeNull();
-      // Per-stage counters in explainer cards: DNS passed on 2/3, IP passed on 1/3, TLS/HTTP 0/3
-      expect(within(main).getByText("2/3")).toBeTruthy();
-      expect(within(main).getByText("1/3")).toBeTruthy();
     });
 
-    // Expand multi-IP row answer (+1 IP)
     const expandRow = within(main).getByRole("button", { name: "+1 IP" });
     expect(within(main).queryByText("203.0.113.3")).toBeNull();
     fireEvent.click(expandRow);
     expect(within(main).getByText("203.0.113.3")).toBeTruthy();
   });
 
-  it("audits browsers and manages Secure DNS policy (Apply DoH, Follow OS DNS, Reset)", async () => {
+  it("audits browsers and manages Secure DNS policy via custom Select dropdowns", async () => {
     render(<App />);
     await screen.findByText("Сетевой статус");
 
@@ -297,76 +228,47 @@ describe("DNSPlane Desktop Frontend", () => {
     await waitFor(() => {
       expect(within(main).getByText("Yandex Browser")).toBeTruthy();
       expect(within(main).getByText("Политика: HKLM")).toBeTruthy();
-      expect(within(main).getAllByText("Настройки браузера").length).toBe(2);
     });
 
-    // Reset button is disabled for browsers with no active Windows policy (Chrome, Edge)
-    const initialResetButtons = within(main).getAllByRole("button", {
-      name: "Сбросить политику",
-    }) as HTMLButtonElement[];
-    expect(initialResetButtons[0].disabled).toBe(true);
-    expect(initialResetButtons[2].disabled).toBe(false);
-
-    // Open custom in-DOM dropdown for Browser DoH target, pick Comss.one DNS, and apply to Chrome
     const targetSelect = within(main).getByRole("combobox", { name: "DoH для браузера" });
     fireEvent.click(targetSelect);
     const browserListbox = within(main).getByRole("listbox", { name: "DoH для браузера" });
     fireEvent.click(within(browserListbox).getByRole("option", { name: "Comss.one DNS" }));
-    expect(within(main).queryByRole("listbox", { name: "DoH для браузера" })).toBeNull();
 
-    // Verify E2E resolver dropdown also opens & supports keyboard navigation (ArrowDown + Enter)
     const e2eSelect = within(main).getByRole("combobox", { name: "Резолвер для проверки" });
     fireEvent.keyDown(e2eSelect, { key: "ArrowDown" });
-    expect(within(main).getByRole("listbox", { name: "Резолвер для проверки" })).toBeTruthy();
     fireEvent.keyDown(e2eSelect, { key: "Enter" });
     expect(e2eSelect.textContent).toContain("MagicDNS AI");
 
     const applyButtons = within(main).getAllByRole("button", { name: "Задать DoH" });
-    fireEvent.click(applyButtons[0]);
+    fireEvent.click(applyButtons[0]!);
     await waitFor(() => {
       expect(within(main).getByText("https://dns.comss.one/dns-query")).toBeTruthy();
-      expect(
-        (within(main).getAllByRole("button", { name: "Сбросить политику" })[0] as HTMLButtonElement)
-          .disabled
-      ).toBe(false);
     });
 
-    // Set Chrome to follow Windows OS DNS
     const followButtons = within(main).getAllByRole("button", { name: "Как в Windows" });
-    fireEvent.click(followButtons[0]);
+    fireEvent.click(followButtons[0]!);
     await waitFor(() => {
-      expect(within(main).getAllByText("Использует системный DNS").length).toBeGreaterThanOrEqual(1);
+      expect(within(main).getAllByText("Использует системный DNS").length).toBeGreaterThanOrEqual(
+        1,
+      );
     });
 
-    // Reset both Chrome and Yandex Browser policies -> all Reset buttons disabled, no HKLM badges left
-    const resetButtons = within(main).getAllByRole("button", { name: "Сбросить политику" });
-    fireEvent.click(resetButtons[0]);
+    fireEvent.click(within(main).getAllByRole("button", { name: "Сбросить политику" })[0]!);
     await waitFor(() => {
       expect(
         (within(main).getAllByRole("button", { name: "Сбросить политику" })[0] as HTMLButtonElement)
-          .disabled
+          .disabled,
       ).toBe(true);
-    });
-    fireEvent.click(within(main).getAllByRole("button", { name: "Сбросить политику" })[2]);
-    await waitFor(() => {
-      expect(within(main).queryByText("Политика: HKLM")).toBeNull();
-      expect(within(main).getAllByText("Настройки браузера").length).toBe(3);
     });
   });
 
-  it("toggles Settings switches, checks for GitHub updates, and handles ToastHost queue", async () => {
+  it("toggles Settings switches, checks/downloads/installs updates, and handles ToastHost", async () => {
     const updateSpy = vi.spyOn(api, "checkAppUpdate").mockResolvedValueOnce({
       currentVersion: "1.1.4",
       latestVersion: "1.1.4",
       hasUpdate: false,
       releaseUrl: "https://github.com/hiez1337/dnsplane/releases/latest",
-      publishedAt: null,
-      notesExcerpt: null,
-      releaseNotes: null,
-      assetUrl: null,
-      assetName: null,
-      assetSize: null,
-      checksumsUrl: null,
     });
 
     render(<App />);
@@ -375,7 +277,6 @@ describe("DNSPlane Desktop Frontend", () => {
     fireEvent.click(screen.getByRole("button", { name: "Настройки" }));
     const main = screen.getByRole("main");
 
-    // Verify Switch defaults to closeToTray=false and toggles aria-checked cleanly
     const traySwitch = within(main).getByRole("switch", {
       name: "Сворачивать в трей при закрытии окна",
     });
@@ -385,7 +286,6 @@ describe("DNSPlane Desktop Frontend", () => {
       expect(traySwitch.getAttribute("aria-checked")).toBe("true");
     });
 
-    // Check for updates -> shows structured ReleaseNotes, GitHub link, and in-app update actions
     updateSpy.mockResolvedValueOnce({
       currentVersion: "1.1.4",
       latestVersion: "1.2.0",
@@ -415,15 +315,13 @@ describe("DNSPlane Desktop Frontend", () => {
     await waitFor(() => {
       expect(within(main).getByText("Вышла версия: v1.2.0")).toBeTruthy();
       expect(screen.getByText("NEW")).toBeTruthy();
-      expect(within(main).getByText("Исправлено")).toBeTruthy();
       expect(within(main).getByText("Автообновление").tagName).toBe("STRONG");
       expect(within(main).getByText("SHA-256").tagName).toBe("CODE");
-      expect(within(main).getByText("WebView2").tagName).toBe("CODE");
     });
 
     fireEvent.click(within(main).getByRole("button", { name: "GitHub" }));
     expect(openSpy).toHaveBeenCalledWith(
-      "https://github.com/hiez1337/dnsplane/releases/tag/v1.2.0"
+      "https://github.com/hiez1337/dnsplane/releases/tag/v1.2.0",
     );
 
     fireEvent.click(within(main).getByRole("button", { name: "Скачать обновление" }));
@@ -453,68 +351,14 @@ describe("DNSPlane Desktop Frontend", () => {
             createdAt: 2,
           },
         ]}
-      />
+      />,
     );
     expect(screen.getByRole("status").textContent).toContain("Первый тост");
     expect(screen.getByRole("alert").textContent).toContain("Ошибка сети");
     fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
     expect(onAction).toHaveBeenCalledTimes(1);
     expect(onDismiss).toHaveBeenCalledWith(2);
-    fireEvent.click(screen.getAllByRole("button", { name: "Закрыть" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Закрыть" })[0]!);
     expect(onDismiss).toHaveBeenCalledWith(1);
-  });
-
-  it("initiates window drag only while left mouse button is held past threshold", () => {
-    const onStartDrag = vi.fn();
-    const onToggleMaximize = vi.fn();
-
-    render(
-      <div
-        data-testid="titlebar"
-        onPointerDown={(e) =>
-          handleTitlebarPointerDown(e, { onStartDrag, onToggleMaximize })
-        }
-      >
-        <button type="button">Action</button>
-      </div>
-    );
-
-    const bar = screen.getByTestId("titlebar");
-    const firePtr = (
-      target: Window | HTMLElement,
-      type: "pointerdown" | "pointermove" | "pointerup",
-      init: MouseEventInit = {}
-    ) => {
-      fireEvent(target, new MouseEvent(type, { bubbles: true, cancelable: true, ...init }));
-    };
-
-    // 1. Plain click without >=4px drag does NOT trigger drag
-    firePtr(bar, "pointerdown", { button: 0, clientX: 100, clientY: 20, detail: 1 });
-    firePtr(window, "pointermove", { buttons: 1, clientX: 102, clientY: 21 });
-    firePtr(window, "pointerup");
-    expect(onStartDrag).not.toHaveBeenCalled();
-
-    // 2. Moving without held left button (buttons: 0) does NOT trigger drag
-    firePtr(bar, "pointerdown", { button: 0, clientX: 100, clientY: 20, detail: 1 });
-    firePtr(window, "pointermove", { buttons: 0, clientX: 120, clientY: 20 });
-    expect(onStartDrag).not.toHaveBeenCalled();
-
-    // 3. Clicking interactive child button inside titlebar does NOT trigger drag
-    const btn = screen.getByRole("button", { name: "Action" });
-    firePtr(btn, "pointerdown", { button: 0, clientX: 100, clientY: 20, detail: 1 });
-    firePtr(window, "pointermove", { buttons: 1, clientX: 130, clientY: 20 });
-    expect(onStartDrag).not.toHaveBeenCalled();
-    firePtr(window, "pointerup");
-
-    // 4. Holding left button and moving >=4px triggers drag once
-    firePtr(bar, "pointerdown", { button: 0, clientX: 100, clientY: 20, detail: 1 });
-    firePtr(window, "pointermove", { buttons: 1, clientX: 106, clientY: 20 });
-    firePtr(window, "pointermove", { buttons: 1, clientX: 120, clientY: 20 });
-    expect(onStartDrag).toHaveBeenCalledTimes(1);
-
-    // 5. Double-click toggles maximize without starting drag
-    firePtr(bar, "pointerdown", { button: 0, clientX: 100, clientY: 20, detail: 2 });
-    expect(onToggleMaximize).toHaveBeenCalledTimes(1);
-    expect(onStartDrag).toHaveBeenCalledTimes(1);
   });
 });

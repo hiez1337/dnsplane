@@ -1,13 +1,17 @@
 {
   "name": "@dnsplane/desktop",
-  "private": true,
   "version": "1.1.4",
+  "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview --port 4173",
     "typecheck": "tsc --noEmit",
+    "lint": "oxlint",
+    "fmt": "oxfmt .",
+    "fmt:check": "oxfmt --check .",
+    "knip": "knip",
     "test": "vitest run",
     "tauri": "tauri"
   },
@@ -26,6 +30,9 @@
     "@types/react-dom": "^19.1.4",
     "@vitejs/plugin-react": "^4.7.0",
     "jsdom": "^26.1.0",
+    "knip": "^6.49.0",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
     "tailwindcss": "^4.1.7",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",

@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import {
   Minus,
   Moon,
@@ -15,7 +15,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Language } from "../types/ipc";
 import type { Messages } from "../i18n/messages";
 import { isTauriRuntime } from "../lib/tauriApi";
-import { handleTitlebarPointerDown } from "../lib/windowDrag";
+import { handleTitlebarDoubleClick, handleTitlebarPointerDown } from "../lib/windowDrag";
 
 interface TopbarProps {
   t: Messages;
@@ -28,6 +28,7 @@ interface TopbarProps {
   pageName: string;
   onRefresh: () => void;
   refreshing: boolean;
+  busy: boolean;
   vpnActive: boolean;
   proxyRunning: boolean;
   captivePaused: boolean;
@@ -47,6 +48,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   pageName,
   onRefresh,
   refreshing,
+  busy,
   vpnActive,
   proxyRunning,
   captivePaused,
@@ -67,6 +69,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   return (
     <header
       onPointerDown={(e) => handleTitlebarPointerDown(e)}
+      onDoubleClick={(e) => handleTitlebarDoubleClick(e)}
       style={{
         height: "var(--topbar-height)",
         backgroundColor: "var(--topbar-bg)",
@@ -74,10 +77,16 @@ export const Topbar: React.FC<TopbarProps> = ({
       }}
       className="flex items-center justify-between gap-3 px-4 shrink-0"
     >
-      {/* Left: Command palette trigger & compact mode telemetry */}
+      {/* Left: Sidebar toggle, page title & compact mode telemetry */}
       <div className="flex items-center gap-2.5 min-w-0">
-        <button type="button" className="dp-btn dp-btn-ghost w-7.5 h-7.5 p-0" aria-expanded={!compact}
-          onClick={onToggleSidebar} title={t.nav.toggle} aria-label={t.nav.toggle}>
+        <button
+          type="button"
+          className="dp-btn dp-btn-ghost w-7.5 h-7.5 p-0"
+          aria-expanded={!compact}
+          onClick={onToggleSidebar}
+          title={t.nav.toggle}
+          aria-label={t.nav.toggle}
+        >
           <PanelLeft size={16} />
         </button>
         <span className="dp-page-name">{pageName}</span>
@@ -121,6 +130,7 @@ export const Topbar: React.FC<TopbarProps> = ({
       <div className="flex items-center gap-1.5">
         <button
           type="button"
+          disabled={busy}
           onClick={onToggleCaptivePause}
           className="dp-btn h-7.5 px-2.5 text-[12px]"
           style={
@@ -142,6 +152,7 @@ export const Topbar: React.FC<TopbarProps> = ({
 
         <button
           type="button"
+          disabled={busy}
           onClick={onPanicReset}
           className="dp-btn dp-btn-danger h-7.5 px-2.5 text-[12px]"
           title={t.topbar.panicReset}
@@ -171,7 +182,8 @@ export const Topbar: React.FC<TopbarProps> = ({
           type="button"
           onClick={onToggleLanguage}
           className="dp-btn dp-btn-ghost h-7.5 px-2 mono text-[11px] font-semibold uppercase"
-          title="Switch language (RU / EN)"
+          aria-label={t.topbar.switchLanguage}
+          title={t.topbar.switchLanguage}
         >
           {lang}
         </button>
@@ -180,8 +192,8 @@ export const Topbar: React.FC<TopbarProps> = ({
           type="button"
           onClick={onToggleTheme}
           className="dp-btn dp-btn-ghost w-7.5 h-7.5 p-0"
-          aria-label={resolvedScheme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-          title={resolvedScheme === "dark" ? "Light theme" : "Dark theme"}
+          aria-label={resolvedScheme === "dark" ? t.topbar.switchToLight : t.topbar.switchToDark}
+          title={resolvedScheme === "dark" ? t.topbar.lightThemeTitle : t.topbar.darkThemeTitle}
         >
           {resolvedScheme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
         </button>
@@ -197,7 +209,8 @@ export const Topbar: React.FC<TopbarProps> = ({
               type="button"
               onClick={handleMinimize}
               className="dp-btn dp-btn-ghost w-7.5 h-7.5 p-0"
-              aria-label="Minimize"
+              aria-label={t.topbar.windowMinimize}
+              title={t.topbar.windowMinimize}
             >
               <Minus size={13} />
             </button>
@@ -205,7 +218,8 @@ export const Topbar: React.FC<TopbarProps> = ({
               type="button"
               onClick={handleMaximize}
               className="dp-btn dp-btn-ghost w-7.5 h-7.5 p-0"
-              aria-label="Maximize"
+              aria-label={t.topbar.windowMaximize}
+              title={t.topbar.windowMaximize}
             >
               <Square size={11} />
             </button>
@@ -213,7 +227,8 @@ export const Topbar: React.FC<TopbarProps> = ({
               type="button"
               onClick={handleClose}
               className="dp-btn dp-btn-ghost w-7.5 h-7.5 p-0 hover:bg-[var(--error-bg)] hover:text-[var(--error)]"
-              aria-label="Close"
+              aria-label={t.topbar.windowClose}
+              title={t.topbar.windowClose}
             >
               <X size={14} />
             </button>

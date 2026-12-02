@@ -1,14 +1,6 @@
-import React, { useId, useMemo, useState } from "react";
-import {
-  Activity,
-  AlertTriangle,
-  Eye,
-  Play,
-  Plus,
-  Search,
-  Sparkles,
-  Trash2,
-} from "lucide-react";
+import type React from "react";
+import { useId, useMemo, useState } from "react";
+import { Activity, AlertTriangle, Eye, Play, Plus, Search, Sparkles, Trash2 } from "lucide-react";
 import type {
   AvailabilityEntry,
   AvailabilityMatrix,
@@ -63,6 +55,7 @@ export const ResolversView: React.FC<ResolversViewProps> = ({
   const [search, setSearch] = useState("");
   const [expandedIps, setExpandedIps] = useState<Record<string, boolean>>({});
   const tableTitleId = useId();
+  const isAnyBusy = busyId !== null;
 
   const latencyMap = useMemo(() => {
     const map = new Map<string, AvailabilityEntry>();
@@ -74,10 +67,7 @@ export const ResolversView: React.FC<ResolversViewProps> = ({
     return map;
   }, [matrix]);
 
-  const recommendedSet = useMemo(
-    () => new Set(matrix?.recommendedIds ?? []),
-    [matrix]
-  );
+  const recommendedSet = useMemo(() => new Set(matrix?.recommendedIds ?? []), [matrix]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -97,8 +87,7 @@ export const ResolversView: React.FC<ResolversViewProps> = ({
   }, [resolvers, category, search]);
 
   const showSniWarning =
-    category === "ai-access" ||
-    filtered.some((r) => r.trustTier === "third-party-sni-proxy");
+    category === "ai-access" || filtered.some((r) => r.trustTier === "third-party-sni-proxy");
 
   return (
     <div className="space-y-5">
@@ -135,9 +124,7 @@ export const ResolversView: React.FC<ResolversViewProps> = ({
           {CATEGORIES.map((cat) => {
             const active = category === cat;
             const count =
-              cat === "all"
-                ? resolvers.length
-                : resolvers.filter((r) => r.category === cat).length;
+              cat === "all" ? resolvers.length : resolvers.filter((r) => r.category === cat).length;
             if (cat === "custom" && count === 0) return null;
             return (
               <button
@@ -166,6 +153,7 @@ export const ResolversView: React.FC<ResolversViewProps> = ({
             className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
           />
           <input
+            aria-label={t.resolvers.searchPlaceholder}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t.resolvers.searchPlaceholder}
@@ -175,7 +163,7 @@ export const ResolversView: React.FC<ResolversViewProps> = ({
       </div>
 
       {/* Transparent SNI-proxy disclosure */}
-      {showSniWarning && category === "ai-access" && (
+      {showSniWarning && (
         <div
           style={{
             backgroundColor: "var(--warning-bg)",
@@ -184,7 +172,11 @@ export const ResolversView: React.FC<ResolversViewProps> = ({
           }}
           className="px-4 py-3 flex items-start gap-2.5 text-[12px]"
         >
-          <AlertTriangle size={15} style={{ color: "var(--warning)" }} className="shrink-0 mt-0.5" />
+          <AlertTriangle
+            size={15}
+            style={{ color: "var(--warning)" }}
+            className="shrink-0 mt-0.5"
+          />
           <div>
             <div style={{ color: "var(--warning)" }} className="font-semibold">
               {t.resolvers.sniDisclosureTitle}
@@ -218,7 +210,6 @@ export const ResolversView: React.FC<ResolversViewProps> = ({
               const probe = latencyMap.get(r.id);
               const isActive = activeResolverId === r.id;
               const isRecommended = recommendedSet.has(r.id);
-              const isBusy = busyId === r.id;
               return (
                 <tr key={r.id}>
                   <th>
@@ -337,7 +328,9 @@ export const ResolversView: React.FC<ResolversViewProps> = ({
                                 : "var(--error)",
                         }}
                       >
-                        {probe.latencyMs !== null ? `${Math.round(probe.latencyMs)} ms` : probe.status}
+                        {probe.latencyMs !== null
+                          ? `${Math.round(probe.latencyMs)} ms`
+                          : probe.status}
                       </span>
                     ) : (
                       <span style={{ color: "var(--text-muted)" }} className="mono text-[11.5px]">
@@ -372,7 +365,7 @@ export const ResolversView: React.FC<ResolversViewProps> = ({
                     <div className="flex items-center justify-end gap-1.5">
                       <button
                         type="button"
-                        disabled={isBusy}
+                        disabled={isAnyBusy}
                         onClick={() => onApply(r.id, false)}
                         className={`dp-btn h-7.5 px-2.5 text-[12px] ${isActive ? "" : "dp-btn-primary"}`}
                       >
@@ -381,9 +374,10 @@ export const ResolversView: React.FC<ResolversViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        disabled={isBusy}
+                        disabled={isAnyBusy}
                         onClick={() => onApply(r.id, true)}
                         className="dp-btn h-7.5 px-2 text-[11.5px]"
+                        aria-label={`${t.resolvers.dryRun}: ${r.name}`}
                         title={t.resolvers.dryRun}
                       >
                         <Eye size={12} />
@@ -392,6 +386,7 @@ export const ResolversView: React.FC<ResolversViewProps> = ({
                         type="button"
                         onClick={() => onDeepProbe(r.id)}
                         className="dp-btn h-7.5 px-2 text-[11.5px]"
+                        aria-label={`${t.resolvers.deepProbe}: ${r.name}`}
                         title={t.resolvers.deepProbe}
                       >
                         <Activity size={12} />
@@ -399,8 +394,10 @@ export const ResolversView: React.FC<ResolversViewProps> = ({
                       {!r.builtin && (
                         <button
                           type="button"
+                          disabled={isAnyBusy}
                           onClick={() => onDeleteCustom(r.id)}
                           className="dp-btn dp-btn-danger h-7.5 px-2"
+                          aria-label={`${t.resolvers.deleteCustom}: ${r.name}`}
                           title={t.resolvers.deleteCustom}
                         >
                           <Trash2 size={12} />

@@ -1,8 +1,10 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useId, useState } from "react";
 import { X } from "lucide-react";
 import type { AddPersonalResolverInput, PersonalProvider } from "../types/ipc";
 import type { Messages } from "../i18n/messages";
 import { Select } from "./Select";
+import { useModalDialog } from "../hooks/useModalDialog";
 
 interface AddResolverModalProps {
   open: boolean;
@@ -17,9 +19,10 @@ export const AddResolverModal: React.FC<AddResolverModalProps> = ({
   onSubmit,
   t,
 }) => {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const programmaticCloseRef = useRef(false);
   const titleId = useId();
+  const endpointId = useId();
+  const displayNameId = useId();
+  const deviceNameId = useId();
   const [provider, setProvider] = useState<PersonalProvider>("nextdns");
   const [endpointOrId, setEndpointOrId] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -27,52 +30,11 @@ export const AddResolverModal: React.FC<AddResolverModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const dlg = dialogRef.current;
-    if (!dlg) return;
-    if (open && !dlg.open) {
-      setError(null);
-      dlg.showModal();
-    } else if (!open && dlg.open) {
-      programmaticCloseRef.current = true;
-      dlg.close();
-    }
-    return () => {
-      if (dlg.open) {
-        programmaticCloseRef.current = true;
-        dlg.close();
-      }
-    };
-  }, [open]);
+  const handleOpen = useCallback(() => {
+    setError(null);
+  }, []);
 
-  useEffect(() => {
-    const dlg = dialogRef.current;
-    if (!dlg) return;
-    const onNativeClose = () => {
-      if (programmaticCloseRef.current) {
-        programmaticCloseRef.current = false;
-        return;
-      }
-      onClose();
-    };
-    dlg.addEventListener("close", onNativeClose);
-    const onBackdropClick = (event: MouseEvent) => {
-      if ("closedBy" in HTMLDialogElement.prototype) return;
-      if (event.target !== dlg) return;
-      const rect = dlg.getBoundingClientRect();
-      const inside =
-        rect.top <= event.clientY &&
-        event.clientY <= rect.top + rect.height &&
-        rect.left <= event.clientX &&
-        event.clientX <= rect.left + rect.width;
-      if (!inside) dlg.close();
-    };
-    dlg.addEventListener("click", onBackdropClick);
-    return () => {
-      dlg.removeEventListener("close", onNativeClose);
-      dlg.removeEventListener("click", onBackdropClick);
-    };
-  }, [onClose]);
+  const dialogRef = useModalDialog({ open, onClose, onOpen: handleOpen });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,27 +84,31 @@ export const AddResolverModal: React.FC<AddResolverModalProps> = ({
 
         <div className="space-y-3">
           <div>
-            <label className="block text-[12px] font-medium mb-1 text-[var(--text-secondary)]">
+            <span className="block text-[12px] font-medium mb-1 text-[var(--text-secondary)]">
               {t.resolvers.providerLabel}
-            </label>
+            </span>
             <Select
               ariaLabel={t.resolvers.providerLabel}
               value={provider}
               options={[
-                { value: "nextdns", label: "NextDNS (Profile ID)" },
-                { value: "adguard-private", label: "AdGuard DNS Private (Device ID)" },
-                { value: "controld-custom", label: "Control D Custom (Resolver ID)" },
-                { value: "generic", label: "Custom HTTPS DoH URL" },
+                { value: "nextdns", label: t.resolvers.providerNextDns },
+                { value: "adguard-private", label: t.resolvers.providerAdguard },
+                { value: "controld-custom", label: t.resolvers.providerControlD },
+                { value: "generic", label: t.resolvers.providerGeneric },
               ]}
               onChange={(nextProvider) => setProvider(nextProvider as PersonalProvider)}
             />
           </div>
 
           <div>
-            <label className="block text-[12px] font-medium mb-1 text-[var(--text-secondary)]">
+            <label
+              htmlFor={endpointId}
+              className="block text-[12px] font-medium mb-1 text-[var(--text-secondary)]"
+            >
               {t.resolvers.endpointLabel}
             </label>
             <input
+              id={endpointId}
               required
               value={endpointOrId}
               onChange={(e) => setEndpointOrId(e.target.value)}
@@ -159,22 +125,30 @@ export const AddResolverModal: React.FC<AddResolverModalProps> = ({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-[12px] font-medium mb-1 text-[var(--text-secondary)]">
+              <label
+                htmlFor={displayNameId}
+                className="block text-[12px] font-medium mb-1 text-[var(--text-secondary)]"
+              >
                 {t.resolvers.displayNameLabel}
               </label>
               <input
+                id={displayNameId}
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="Work Laptop DoH"
+                placeholder={t.resolvers.displayNamePlaceholder}
                 className="dp-input"
               />
             </div>
             {provider === "nextdns" && (
               <div>
-                <label className="block text-[12px] font-medium mb-1 text-[var(--text-secondary)]">
+                <label
+                  htmlFor={deviceNameId}
+                  className="block text-[12px] font-medium mb-1 text-[var(--text-secondary)]"
+                >
                   {t.resolvers.deviceNameLabel}
                 </label>
                 <input
+                  id={deviceNameId}
                   value={deviceName}
                   onChange={(e) => setDeviceName(e.target.value)}
                   placeholder="win11-pc"
@@ -187,6 +161,7 @@ export const AddResolverModal: React.FC<AddResolverModalProps> = ({
 
         {error && (
           <div
+            role="alert"
             style={{ backgroundColor: "var(--error-bg)", color: "var(--error)" }}
             className="text-[12px] px-3 py-2 rounded-[var(--control-radius)]"
           >

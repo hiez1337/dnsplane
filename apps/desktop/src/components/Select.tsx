@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 
-export interface SelectOption {
+interface SelectOption {
   value: string;
   label: string;
 }
@@ -52,9 +53,9 @@ export const Select: React.FC<SelectProps> = ({
 
   const selectedIndex = useMemo(
     () => options.findIndex((opt) => opt.value === value),
-    [options, value]
+    [options, value],
   );
-  const selectedOption = selectedIndex >= 0 ? options[selectedIndex] : null;
+  const selectedOption = selectedIndex >= 0 ? (options[selectedIndex] ?? null) : null;
 
   const computeCoords = useCallback((): MenuCoords | null => {
     const trigger = triggerRef.current;
@@ -70,7 +71,7 @@ export const Select: React.FC<SelectProps> = ({
     const maxWidth = Math.max(rect.width, Math.min(380, window.innerWidth - margin * 2));
     const left = Math.max(
       margin,
-      Math.min(rect.left, window.innerWidth - Math.max(rect.width, 180) - margin)
+      Math.min(rect.left, window.innerWidth - Math.max(rect.width, 180) - margin),
     );
 
     return openUpward
@@ -103,15 +104,11 @@ export const Select: React.FC<SelectProps> = ({
       if (disabled || options.length === 0) return;
       setCoords(computeCoords());
       setActiveIndex(
-        typeof initialIdx === "number"
-          ? initialIdx
-          : selectedIndex >= 0
-            ? selectedIndex
-            : 0
+        typeof initialIdx === "number" ? initialIdx : selectedIndex >= 0 ? selectedIndex : 0,
       );
       setOpen(true);
     },
-    [computeCoords, disabled, options.length, selectedIndex]
+    [computeCoords, disabled, options.length, selectedIndex],
   );
 
   const selectOption = useCallback(
@@ -121,17 +118,18 @@ export const Select: React.FC<SelectProps> = ({
       }
       closeMenu(true);
     },
-    [closeMenu, onChange, value]
+    [closeMenu, onChange, value],
   );
 
   // Promote menu to browser Top Layer via Popover API when available (works inside <dialog> too)
   useLayoutEffect(() => {
     if (!open) return;
-    setCoords(computeCoords());
-    const menu = menuRef.current as (HTMLDivElement & {
-      showPopover?: () => void;
-      hidePopover?: () => void;
-    }) | null;
+    const menu = menuRef.current as
+      | (HTMLDivElement & {
+          showPopover?: () => void;
+          hidePopover?: () => void;
+        })
+      | null;
     if (menu && typeof menu.showPopover === "function") {
       try {
         menu.showPopover();
@@ -148,7 +146,7 @@ export const Select: React.FC<SelectProps> = ({
         }
       }
     };
-  }, [open, computeCoords]);
+  }, [open]);
 
   // Keep active option visible inside scrollable menu
   useEffect(() => {
@@ -255,8 +253,11 @@ export const Select: React.FC<SelectProps> = ({
       e.preventDefault();
       if (!open) {
         openMenu();
-      } else if (activeIndex >= 0 && options[activeIndex]) {
-        selectOption(options[activeIndex]);
+      } else {
+        const activeOpt = activeIndex >= 0 ? options[activeIndex] : undefined;
+        if (activeOpt) {
+          selectOption(activeOpt);
+        }
       }
       return;
     }
@@ -274,14 +275,13 @@ export const Select: React.FC<SelectProps> = ({
       ref.timer = window.setTimeout(() => {
         ref.buffer = "";
       }, 500);
-      const matchIdx = options.findIndex((opt) =>
-        opt.label.toLowerCase().startsWith(ref.buffer)
-      );
-      if (matchIdx >= 0) {
+      const matchIdx = options.findIndex((opt) => opt.label.toLowerCase().startsWith(ref.buffer));
+      const matched = matchIdx >= 0 ? options[matchIdx] : undefined;
+      if (matched) {
         if (open) {
           setActiveIndex(matchIdx);
-        } else {
-          onChange(options[matchIdx].value);
+        } else if (matched.value !== value) {
+          onChange(matched.value);
         }
       }
     }

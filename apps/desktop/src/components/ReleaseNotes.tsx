@@ -1,8 +1,7 @@
-import React from "react";
+import type React from "react";
 
 interface ReleaseNotesProps {
   markdown?: string | null;
-  emptyText?: string;
 }
 
 type Block =
@@ -37,19 +36,19 @@ function renderInline(text: string): React.ReactNode[] {
           }}
         >
           {token.slice(1, -1)}
-        </code>
+        </code>,
       );
     } else if (token.startsWith("**") && token.endsWith("**")) {
       nodes.push(
         <strong key={key} className="font-semibold" style={{ color: "var(--text-primary)" }}>
           {token.slice(2, -2)}
-        </strong>
+        </strong>,
       );
     } else if (match[2]) {
       nodes.push(
         <span key={key} style={{ color: "var(--text-primary)" }}>
           {match[2]}
-        </span>
+        </span>,
       );
     } else {
       nodes.push(token);
@@ -95,7 +94,7 @@ function parseBlocks(markdown: string): Block[] {
     }
 
     const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
-    if (headingMatch) {
+    if (headingMatch?.[1]) {
       flushList();
       flushParagraph();
       const title = headingMatch[1].trim();
@@ -106,7 +105,7 @@ function parseBlocks(markdown: string): Block[] {
     }
 
     const bulletMatch = trimmed.match(/^[-*]\s+(.+)$/);
-    if (bulletMatch) {
+    if (bulletMatch?.[1]) {
       flushParagraph();
       listItems.push(bulletMatch[1].trim());
       continue;
@@ -121,14 +120,10 @@ function parseBlocks(markdown: string): Block[] {
   return blocks;
 }
 
-export const ReleaseNotes: React.FC<ReleaseNotesProps> = ({ markdown, emptyText }) => {
+export const ReleaseNotes: React.FC<ReleaseNotesProps> = ({ markdown }) => {
   const trimmed = markdown?.trim() ?? "";
   if (!trimmed) {
-    return emptyText ? (
-      <p className="text-[12px] m-0" style={{ color: "var(--text-muted)" }}>
-        {emptyText}
-      </p>
-    ) : null;
+    return null;
   }
 
   const blocks = parseBlocks(trimmed);

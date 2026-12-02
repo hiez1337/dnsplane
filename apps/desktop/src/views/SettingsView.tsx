@@ -1,4 +1,5 @@
-import React, { useRef } from "react";
+import type React from "react";
+import { useRef } from "react";
 import { CheckCircle2, Download, ExternalLink, RefreshCw, RotateCw, Upload } from "lucide-react";
 import type {
   AppSettings,
@@ -11,7 +12,7 @@ import type {
   UserBundle,
 } from "../types/ipc";
 import type { Messages } from "../i18n/messages";
-import type { UpdatePhase } from "../App";
+import type { UpdatePhase } from "../hooks/useUpdater";
 import { Select } from "../components/Select";
 import { Switch } from "../components/Switch";
 import { ReleaseNotes } from "../components/ReleaseNotes";
@@ -76,6 +77,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenReleaseUrl,
 }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const appVersion =
+    updateInfo?.currentVersion ?? (typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.1.4");
+  const progressPercent =
+    updateProgress?.percent !== null && updateProgress?.percent !== undefined
+      ? Math.max(0, Math.min(100, updateProgress.percent))
+      : null;
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -106,9 +113,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <label className="block text-[12px] font-medium text-[var(--text-secondary)]">
+            <span className="block text-[12px] font-medium text-[var(--text-secondary)]">
               {t.settings.themeLabel}
-            </label>
+            </span>
             <div className="grid grid-cols-3 gap-1.5">
               {(
                 [
@@ -116,7 +123,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   ["light", t.settings.themeLight],
                   [
                     "system",
-                    `${t.settings.themeSystem} (${systemScheme === "dark" ? "D" : "L"})`,
+                    `${t.settings.themeSystem} (${systemScheme === "dark" ? t.settings.themeShortDark : t.settings.themeShortLight})`,
                   ],
                 ] as Array<[ThemeMode, string]>
               ).map(([mode, label]) => (
@@ -136,9 +143,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-[12px] font-medium text-[var(--text-secondary)]">
+            <span className="block text-[12px] font-medium text-[var(--text-secondary)]">
               {t.settings.languageLabel}
-            </label>
+            </span>
             <div className="grid grid-cols-2 gap-1.5">
               {(
                 [
@@ -165,9 +172,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <h2 className="text-[13.5px] font-semibold m-0">{t.settings.dnsEngine}</h2>
 
         <div className="space-y-1.5">
-          <label className="block text-[12px] font-medium text-[var(--text-secondary)]">
+          <span className="block text-[12px] font-medium text-[var(--text-secondary)]">
             {t.settings.targetModeLabel}
-          </label>
+          </span>
           <Select
             ariaLabel={t.settings.targetModeLabel}
             value={settings.targetMode}
@@ -177,9 +184,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               { value: "physical", label: t.settings.targetPhysical },
               { value: "both", label: t.settings.targetBoth },
             ]}
-            onChange={(nextMode) =>
-              void onUpdateSettings({ targetMode: nextMode as TargetMode })
-            }
+            onChange={(nextMode) => void onUpdateSettings({ targetMode: nextMode as TargetMode })}
             className="max-w-xs"
           />
         </div>
@@ -271,7 +276,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <h2 className="text-[13.5px] font-semibold m-0">{t.settings.aboutTitle}</h2>
           <div className="flex items-center gap-2.5">
             <span className="mono text-[11.5px]" style={{ color: "var(--text-muted)" }}>
-              v1.1.4 · MIT License
+              v{appVersion} · MIT License
             </span>
             <button
               type="button"
@@ -352,9 +357,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 >
                   {t.settings.changelogTitle}
                 </div>
-                <ReleaseNotes
-                  markdown={updateInfo.releaseNotes ?? updateInfo.notesExcerpt}
-                />
+                <ReleaseNotes markdown={updateInfo.releaseNotes ?? updateInfo.notesExcerpt} />
               </div>
             )}
 
@@ -376,9 +379,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       formatBytesMb(updateProgress?.totalBytes ?? updateInfo.assetSize)
                         ? `${formatBytesMb(updateProgress?.downloadedBytes)} / ${formatBytesMb(updateProgress?.totalBytes ?? updateInfo.assetSize)}`
                         : null,
-                      updateProgress?.percent !== null && updateProgress?.percent !== undefined
-                        ? `${updateProgress.percent}%`
-                        : null,
+                      progressPercent !== null ? `${progressPercent}%` : null,
                     ]
                       .filter(Boolean)
                       .join(" · ")}
@@ -386,19 +387,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
                 <div
                   role="progressbar"
+                  aria-label={t.settings.updateProgressLabel}
                   aria-valuemin={0}
                   aria-valuemax={100}
-                  aria-valuenow={updateProgress?.percent ?? 0}
+                  aria-valuenow={progressPercent !== null ? progressPercent : undefined}
                   className="h-1.5 w-full overflow-hidden rounded-full"
                   style={{ backgroundColor: "var(--border-subtle)" }}
                 >
-                  <div
-                    className="h-full transition-[width] duration-150 ease-out rounded-full"
-                    style={{
-                      width: `${Math.max(4, updateProgress?.percent ?? 100)}%`,
-                      backgroundColor: "var(--accent)",
-                    }}
-                  />
+                  {progressPercent !== null ? (
+                    <div
+                      className="h-full transition-[width] duration-150 ease-out rounded-full"
+                      style={{
+                        width: `${Math.max(4, progressPercent)}%`,
+                        backgroundColor: "var(--accent)",
+                      }}
+                    />
+                  ) : (
+                    <div
+                      data-indeterminate="true"
+                      className="h-full rounded-full dp-progress-indeterminate"
+                      style={{ backgroundColor: "var(--accent)" }}
+                    />
+                  )}
                 </div>
               </div>
             )}
@@ -419,7 +429,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               {updatePhase === "downloaded" ? (
                 <>
-                  <div className="flex items-center gap-1.5 text-[12px] font-medium" style={{ color: "var(--success)" }}>
+                  <div
+                    className="flex items-center gap-1.5 text-[12px] font-medium"
+                    style={{ color: "var(--success)" }}
+                  >
                     <CheckCircle2 size={14} className="shrink-0" />
                     <span>
                       {t.settings.updateReady}
@@ -436,7 +449,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </button>
                 </>
               ) : updatePhase === "installing" ? (
-                <div className="flex items-center gap-2 text-[12px]" style={{ color: "var(--text-secondary)" }}>
+                <div
+                  className="flex items-center gap-2 text-[12px]"
+                  style={{ color: "var(--text-secondary)" }}
+                >
                   <RefreshCw size={13} className="animate-spin" />
                   <span>{t.settings.installingUpdate}</span>
                 </div>
@@ -485,27 +501,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <p style={{ color: "var(--text-muted)" }} className="text-[12px] m-0 pt-1">
           {t.settings.aboutAttribution}
         </p>
-        <div className="flex items-center gap-4 pt-2 text-[12px]">
-          <a
-            href="https://github.com/hiez1337/dnsplane"
-            target="_blank"
-            rel="noreferrer"
+        <div className="flex flex-wrap items-center gap-4 pt-2 text-[12px]">
+          <button
+            type="button"
+            onClick={() => void onOpenReleaseUrl("https://github.com/hiez1337/dnsplane")}
             style={{ color: "var(--info)" }}
-            className="inline-flex items-center gap-1 no-underline hover:underline"
+            className="inline-flex items-center gap-1 bg-transparent border-0 p-0 cursor-pointer hover:underline text-[12px]"
           >
             github.com/hiez1337/dnsplane
             <ExternalLink size={11} />
-          </a>
-          <a
-            href="https://github.com/pingdotgg/t3code"
-            target="_blank"
-            rel="noreferrer"
+          </button>
+          <button
+            type="button"
+            onClick={() => void onOpenReleaseUrl("https://github.com/pingdotgg/t3code")}
             style={{ color: "var(--text-muted)" }}
-            className="inline-flex items-center gap-1 no-underline hover:underline"
+            className="inline-flex items-center gap-1 bg-transparent border-0 p-0 cursor-pointer hover:underline text-[12px]"
           >
-            UI Inspiration: T3 Code
+            {t.settings.uiInspirationLink}
             <ExternalLink size={11} />
-          </a>
+          </button>
         </div>
       </section>
     </div>

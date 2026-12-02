@@ -1,13 +1,6 @@
-import React, { useEffect, useState } from "react";
-import {
-  AlertCircle,
-  Pause,
-  Play,
-  Plus,
-  Save,
-  Square,
-  Trash2,
-} from "lucide-react";
+import type React from "react";
+import { useState } from "react";
+import { AlertCircle, Pause, Play, Plus, Save, Square, Trash2 } from "lucide-react";
 import type {
   FullStatusPayload,
   QueryLogPayload,
@@ -56,32 +49,33 @@ export const SplitDnsView: React.FC<SplitDnsViewProps> = ({
 }) => {
   const [draft, setDraft] = useState<SplitDnsRule[]>(rules);
   const [domainText, setDomainText] = useState<Record<string, string>>(() =>
-    Object.fromEntries(rules.map((r) => [r.id, r.domains.join(", ")]))
+    Object.fromEntries(rules.map((r) => [r.id, r.domains.join(", ")])),
   );
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    if (!dirty) {
-      setDraft(rules);
-      setDomainText(Object.fromEntries(rules.map((r) => [r.id, r.domains.join(", ")])));
-    }
-  }, [rules, dirty]);
+  const activeDraft = dirty ? draft : rules;
+  const activeDomainText = dirty
+    ? domainText
+    : Object.fromEntries(rules.map((r) => [r.id, r.domains.join(", ")]));
 
   const proxyRunning = Boolean(status.proxyStats?.running);
 
   const updateRule = (idx: number, patch: Partial<SplitDnsRule>) => {
-    setDraft((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+    setDraft(activeDraft.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+    if (!dirty) {
+      setDomainText(activeDomainText);
+    }
     setDirty(true);
   };
 
   const addRule = () => {
     const newId = `rule-${Date.now()}`;
-    setDraft((prev) => [
-      ...prev,
+    setDraft([
+      ...activeDraft,
       {
         id: newId,
-        name: "Custom Rule",
+        name: t.splitDns.defaultRuleName,
         enabled: true,
         domains: ["example.com"],
         primaryResolverId: resolvers[0]?.id ?? "cloudflare",
@@ -91,19 +85,19 @@ export const SplitDnsView: React.FC<SplitDnsViewProps> = ({
         builtin: false,
       },
     ]);
-    setDomainText((prev) => ({ ...prev, [newId]: "example.com" }));
+    setDomainText({ ...activeDomainText, [newId]: "example.com" });
     setDirty(true);
   };
 
   const removeRule = (idx: number) => {
-    const removed = draft[idx];
-    setDraft((prev) => prev.filter((_, i) => i !== idx));
+    const removed = activeDraft[idx];
+    setDraft(activeDraft.filter((_, i) => i !== idx));
     if (removed) {
-      setDomainText((prev) => {
-        const next = { ...prev };
-        delete next[removed.id];
-        return next;
-      });
+      const next = { ...activeDomainText };
+      delete next[removed.id];
+      setDomainText(next);
+    } else if (!dirty) {
+      setDomainText(activeDomainText);
     }
     setDirty(true);
   };
@@ -111,18 +105,16 @@ export const SplitDnsView: React.FC<SplitDnsViewProps> = ({
   const handleSave = async () => {
     setSaving(true);
     try {
-      const normalized = draft.map((r) => ({
+      const normalized = activeDraft.map((r) => ({
         ...r,
-        domains: (domainText[r.id] ?? r.domains.join(", "))
+        domains: (activeDomainText[r.id] ?? r.domains.join(", "))
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean),
       }));
       await onSaveRules(normalized);
       setDraft(normalized);
-      setDomainText(
-        Object.fromEntries(normalized.map((r) => [r.id, r.domains.join(", ")]))
-      );
+      setDomainText(Object.fromEntries(normalized.map((r) => [r.id, r.domains.join(", ")])));
       setDirty(false);
     } catch (error) {
       onSaveError(String(error));
@@ -236,7 +228,7 @@ export const SplitDnsView: React.FC<SplitDnsViewProps> = ({
         </div>
 
         <div className="space-y-2.5">
-          {draft.map((rule, idx) => (
+          {activeDraft.map((rule, idx) => (
             <div key={rule.id} className="dp-card p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 flex-1 min-w-52">
@@ -247,6 +239,7 @@ export const SplitDnsView: React.FC<SplitDnsViewProps> = ({
                     ariaLabel={rule.name}
                   />
                   <input
+                    aria-label={t.splitDns.ruleNameAria}
                     value={rule.name}
                     onChange={(e) => updateRule(idx, { name: e.target.value })}
                     className="dp-input h-8 font-medium max-w-xs"
@@ -292,6 +285,8 @@ export const SplitDnsView: React.FC<SplitDnsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => removeRule(idx)}
+                      aria-label={`${t.splitDns.deleteRule}: ${rule.name}`}
+                      title={t.splitDns.deleteRule}
                       className="dp-btn dp-btn-danger h-8 px-2"
                     >
                       <Trash2 size={12} />
@@ -301,10 +296,14 @@ export const SplitDnsView: React.FC<SplitDnsViewProps> = ({
               </div>
 
               <input
-                value={domainText[rule.id] ?? rule.domains.join(", ")}
+                aria-label={`${t.splitDns.ruleDomainsAria}: ${rule.name}`}
+                value={activeDomainText[rule.id] ?? rule.domains.join(", ")}
                 onChange={(e) => {
                   const val = e.target.value;
-                  setDomainText((prev) => ({ ...prev, [rule.id]: val }));
+                  if (!dirty) {
+                    setDraft(activeDraft);
+                  }
+                  setDomainText({ ...activeDomainText, [rule.id]: val });
                   setDirty(true);
                 }}
                 autoCorrect="off"

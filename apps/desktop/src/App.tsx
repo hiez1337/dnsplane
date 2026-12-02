@@ -1,13 +1,21 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertCircle, RefreshCw } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { MESSAGES } from "./i18n/messages";
 import { useTheme } from "./hooks/useTheme";
+import { useUpdater } from "./hooks/useUpdater";
 import { api, isTauriRuntime } from "./lib/tauriApi";
 import { Sidebar, type NavTab } from "./components/Sidebar";
 import { Topbar } from "./components/Topbar";
 import { CommandPalette } from "./components/CommandPalette";
 import { AddResolverModal } from "./components/AddResolverModal";
-import { ToastHost, type ToastAction, type ToastItem, type ToastKind } from "./components/ToastHost";
+import {
+  ToastHost,
+  type ToastAction,
+  type ToastItem,
+  type ToastKind,
+} from "./components/ToastHost";
 import { OverviewView } from "./views/OverviewView";
 import { ResolversView } from "./views/ResolversView";
 import { SplitDnsView } from "./views/SplitDnsView";
@@ -26,22 +34,17 @@ import type {
   DeepProbeReport,
   FullStatusPayload,
   QueryLogPayload,
-  ReleaseUpdateInfo,
   ResolverCatalog,
   SplitDnsRule,
-  StagedUpdateInfo,
-  UpdateProgressEvent,
   UserBundle,
 } from "./types/ipc";
 
-export type UpdatePhase =
-  | "idle"
-  | "downloading"
-  | "verifying"
-  | "extracting"
-  | "downloaded"
-  | "installing"
-  | "error";
+function pickValidResolverId(currentId: string, catalog: ResolverCatalog): string {
+  if (currentId && catalog.resolvers.some((r) => r.id === currentId)) {
+    return currentId;
+  }
+  return catalog.resolvers.find((r) => r.id === "geohide")?.id ?? catalog.resolvers[0]?.id ?? "";
+}
 
 export const App: React.FC = () => {
   const [compact, setCompact] = useState(() => {
@@ -59,29 +62,40 @@ export const App: React.FC = () => {
   const [queryLog, setQueryLog] = useState<QueryLogPayload>({ events: [], paused: false });
   const [matrix, setMatrix] = useState<AvailabilityMatrix | null>(null);
   const [deepReport, setDeepReport] = useState<DeepProbeReport | null>(null);
-  const [deepResolverId, setDeepResolverId] = useState("geohide");
+  const [deepResolverId, setDeepResolverId] = useState("");
   const [browsers, setBrowsers] = useState<BrowserDnsFinding[]>([]);
   const [captive, setCaptive] = useState<CaptivePortalStatus | null>(null);
 
   const [refreshing, setRefreshing] = useState(false);
+  const [initialLoadDone, setInitialLoadDone] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [probingMatrix, setProbingMatrix] = useState(false);
   const [probingDeep, setProbingDeep] = useState(false);
   const [auditingBrowsers, setAuditingBrowsers] = useState(false);
   const [browserPolicyBusyId, setBrowserPolicyBusyId] = useState<string | null>(null);
   const [checkingCaptive, setCheckingCaptive] = useState(false);
   const [syncingCatalog, setSyncingCatalog] = useState(false);
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [updateInfo, setUpdateInfo] = useState<ReleaseUpdateInfo | null>(null);
-  const [updatePhase, setUpdatePhase] = useState<UpdatePhase>("idle");
-  const [updateProgress, setUpdateProgress] = useState<UpdateProgressEvent | null>(null);
-  const [updateError, setUpdateError] = useState<string | null>(null);
-  const [stagedUpdate, setStagedUpdate] = useState<StagedUpdateInfo | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [dryRunPreview, setDryRunPreview] = useState<ApplyOutcome | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+
   const toastIdRef = useRef(1);
+  const loadReqIdRef = useRef(0);
+  const deepProbeReqIdRef = useRef(0);
+  const themeSyncedOnceRef = useRef(false);
+  const busyIdRef = useRef<string | null>(null);
+  const statusRef = useRef<FullStatusPayload | null>(status);
+
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+
+  const setBusy = useCallback((id: string | null) => {
+    busyIdRef.current = id;
+    setBusyId(id);
+  }, []);
 
   const { theme, systemScheme, resolvedScheme, setTheme, toggleQuickTheme } = useTheme("dark");
 
@@ -110,49 +124,116 @@ export const App: React.FC = () => {
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
-  const loadAll = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      const [st, cat, rl, bks, qlog] = await Promise.all([
-        api.getFullStatus(),
-        api.getCatalog(),
-        api.getSplitRules(),
-        api.listBackups().catch((err) => { showToast("err", String(err)); return null; }),
-        api.getQueryLog(120),
-      ]);
-      setStatus(st);
-      setCatalog(cat);
-      setRules(rl);
-      if (bks !== null) setBackups(bks);
-      setQueryLog(qlog);
-    } catch (err) {
-      showToast("err", String(err));
-    } finally {
-      setRefreshing(false);
-    }
-  }, [showToast]);
+  const handleOpenExternalUrl = useCallback(
+    async (url: string) => {
+      try {
+        await api.openReleaseUrl(url);
+      } catch (err) {
+        showToast("err", String(err));
+      }
+    },
+    [showToast],
+  );
+
+  const navigateToSettings = useCallback(() => {
+    setActiveTab("settings");
+  }, []);
+
+  const lang = status?.settings.language ?? "ru";
+  const t = MESSAGES[lang];
+  const resolvers = catalog?.resolvers ?? [];
+  const activeResolverName =
+    resolvers.find((r) => r.id === status?.settings.activeResolverId)?.name ?? null;
+
+  const loadAll = useCallback(
+    async (opts?: { syncTheme?: boolean }) => {
+      const reqId = ++loadReqIdRef.current;
+      setRefreshing(true);
+      try {
+        const [st, cat, rl, bks, qlog] = await Promise.all([
+          api.getFullStatus(),
+          api.getCatalog(),
+          api.getSplitRules(),
+          api.listBackups().catch((err) => {
+            showToast("err", String(err));
+            return null;
+          }),
+          api.getQueryLog(120),
+        ]);
+        if (reqId !== loadReqIdRef.current) return;
+        setLoadError(null);
+        setStatus(st);
+        setCatalog(cat);
+        setRules(rl);
+        if (bks !== null) setBackups(bks);
+        setQueryLog(qlog);
+        setDeepResolverId((prev) => pickValidResolverId(prev, cat));
+        if (opts?.syncTheme || !themeSyncedOnceRef.current) {
+          themeSyncedOnceRef.current = true;
+          setTheme(st.settings.theme);
+        }
+      } catch (err) {
+        if (reqId !== loadReqIdRef.current) return;
+        const msg = String(err);
+        setLoadError(msg);
+        showToast("err", msg);
+      } finally {
+        if (reqId === loadReqIdRef.current) {
+          setRefreshing(false);
+          setInitialLoadDone(true);
+        }
+      }
+    },
+    [setTheme, showToast],
+  );
 
   useEffect(() => {
-    let active = true;
-    void loadAll();
-    void api
-      .checkAppUpdate()
-      .then((info) => {
-        if (!active) return;
-        setUpdateInfo(info);
-        if (info.hasUpdate) {
-          const curT = eventHandlersRef.current.t;
-          showToast("info", `${curT.settings.updateAvailableToast} v${info.latestVersion}`, {
-            label: curT.settings.goToUpdate,
-            onClick: () => setActiveTab("settings"),
-          });
-        }
-      })
-      .catch(() => {});
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadAll({ syncTheme: true });
+    });
     return () => {
-      active = false;
+      cancelled = true;
     };
-  }, [loadAll, showToast]);
+  }, [loadAll]);
+
+  const {
+    checkingUpdate,
+    updateInfo,
+    updatePhase,
+    updateProgress,
+    updateError,
+    stagedUpdate,
+    handleCheckUpdate,
+    handleDownloadUpdate,
+    handleInstallUpdate,
+  } = useUpdater({
+    t,
+    showToast,
+    onNavigateToSettings: navigateToSettings,
+    onOpenExternalUrl: handleOpenExternalUrl,
+    readyForStartupCheck: initialLoadDone,
+  });
+
+  const handleUpdateSettings = useCallback(
+    async (patch: Partial<AppSettings>) => {
+      const current = statusRef.current;
+      if (!current) return;
+      const next: AppSettings = { ...current.settings, ...patch };
+      try {
+        const saved = await api.saveSettings(next);
+        setStatus((prev) => (prev ? { ...prev, settings: saved } : prev));
+      } catch (err) {
+        showToast("err", String(err));
+      }
+    },
+    [showToast],
+  );
+
+  const handleToggleQuickTheme = useCallback(() => {
+    const next = toggleQuickTheme();
+    void handleUpdateSettings({ theme: next });
+  }, [handleUpdateSettings, toggleQuickTheme]);
 
   // Global keyboard shortcuts: Ctrl+K (palette), Ctrl+Alt+A (theme toggle)
   useEffect(() => {
@@ -162,49 +243,41 @@ export const App: React.FC = () => {
         setPaletteOpen((prev) => !prev);
       } else if (e.ctrlKey && e.altKey && e.key.toLowerCase() === "a") {
         e.preventDefault();
-        toggleQuickTheme();
+        handleToggleQuickTheme();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleQuickTheme]);
+  }, [handleToggleQuickTheme]);
 
-  const lang = status?.settings.language ?? "ru";
-  const t = MESSAGES[lang];
-  const resolvers = catalog?.resolvers ?? [];
-  const activeResolverName =
-    resolvers.find((r) => r.id === status?.settings.activeResolverId)?.name ?? null;
-
-  const handleUpdateSettings = async (patch: Partial<AppSettings>) => {
-    if (!status) return;
-    const next: AppSettings = { ...status.settings, ...patch };
-    const saved = await api.saveSettings(next);
-    setStatus({ ...status, settings: saved });
-  };
-
-  const handleApplyResolver = async (id: string, dryRun = false) => {
-    setBusyId(id);
-    try {
-      const outcome = await api.applyResolver(id, { dryRun });
-      if (dryRun) {
-        setDryRunPreview(outcome);
-        setActiveTab("overview");
-      } else if (outcome.success) {
-        setDryRunPreview(null);
-        showToast("ok", [`${t.toasts.appliedResolver}: ${id}`, ...outcome.warnings].join(" "));
-        await loadAll();
-      } else {
-        showToast("err", outcome.error ?? t.toasts.applyFailed);
+  const handleApplyResolver = useCallback(
+    async (id: string, dryRun = false) => {
+      if (busyIdRef.current !== null) return;
+      setBusy(id);
+      try {
+        const outcome = await api.applyResolver(id, { dryRun });
+        if (dryRun) {
+          setDryRunPreview(outcome);
+          setActiveTab("overview");
+        } else if (outcome.success) {
+          setDryRunPreview(null);
+          showToast("ok", [`${t.toasts.appliedResolver}: ${id}`, ...outcome.warnings].join(" "));
+          await loadAll();
+        } else {
+          showToast("err", outcome.error ?? t.toasts.applyFailed);
+        }
+      } catch (err) {
+        showToast("err", String(err));
+      } finally {
+        setBusy(null);
       }
-    } catch (err) {
-      showToast("err", String(err));
-    } finally {
-      setBusyId(null);
-    }
-  };
+    },
+    [loadAll, setBusy, showToast, t.toasts.appliedResolver, t.toasts.applyFailed],
+  );
 
-  const handlePanicReset = async () => {
-    setBusyId("panic");
+  const handlePanicReset = useCallback(async () => {
+    if (busyIdRef.current !== null) return;
+    setBusy("panic");
     try {
       const out = await api.panicReset(false);
       if (out.success) {
@@ -216,27 +289,40 @@ export const App: React.FC = () => {
     } catch (err) {
       showToast("err", String(err));
     } finally {
-      setBusyId(null);
+      setBusy(null);
     }
-  };
+  }, [loadAll, setBusy, showToast, t.toasts.dhcpRestored, t.toasts.resetFailed]);
 
-  const handleToggleCaptivePause = async () => {
-    if (!status) return;
+  const handleToggleCaptivePause = useCallback(async () => {
+    const current = statusRef.current;
+    if (!current || busyIdRef.current !== null) return;
+    setBusy("captive");
     try {
-      if (status.captivePaused) {
-        await api.resumeFromCaptivePause();
-        showToast("ok", t.toasts.captiveResumed);
+      const outcome = current.captivePaused
+        ? await api.resumeFromCaptivePause()
+        : await api.pauseForCaptivePortal(5);
+      if (outcome.success) {
+        const baseMsg = current.captivePaused ? t.toasts.captiveResumed : t.toasts.captivePaused;
+        showToast("ok", [baseMsg, ...outcome.warnings].join(" "));
+        await loadAll();
       } else {
-        await api.pauseForCaptivePortal(5);
-        showToast("ok", t.toasts.captivePaused);
+        showToast("err", outcome.error ?? t.toasts.captiveFailed);
       }
-      await loadAll();
     } catch (err) {
       showToast("err", String(err));
+    } finally {
+      setBusy(null);
     }
-  };
+  }, [
+    loadAll,
+    setBusy,
+    showToast,
+    t.toasts.captiveFailed,
+    t.toasts.captivePaused,
+    t.toasts.captiveResumed,
+  ]);
 
-  const handleProbeAll = async () => {
+  const handleProbeAll = useCallback(async () => {
     setProbingMatrix(true);
     try {
       const res = await api.runAvailabilityCheck("auto", 3);
@@ -247,157 +333,156 @@ export const App: React.FC = () => {
     } finally {
       setProbingMatrix(false);
     }
-  };
+  }, [showToast, t.toasts.probedAll]);
 
-  const handleDeepProbe = async (id: string, domains?: string[]) => {
-    setDeepResolverId(id);
-    setActiveTab("diagnostics");
-    setProbingDeep(true);
-    try {
-      const rep = await api.runE2eProbe(id, domains);
-      setDeepReport(rep);
-    } catch (err) {
-      showToast("err", String(err));
-    } finally {
-      setProbingDeep(false);
-    }
-  };
+  const handleDeepProbe = useCallback(
+    async (id: string, domains?: string[]) => {
+      if (!id) return;
+      const reqId = ++deepProbeReqIdRef.current;
+      setDeepResolverId(id);
+      setActiveTab("diagnostics");
+      setProbingDeep(true);
+      try {
+        const rep = await api.runE2eProbe(id, domains);
+        if (reqId !== deepProbeReqIdRef.current) return;
+        setDeepReport(rep);
+      } catch (err) {
+        if (reqId !== deepProbeReqIdRef.current) return;
+        showToast("err", String(err));
+      } finally {
+        if (reqId === deepProbeReqIdRef.current) {
+          setProbingDeep(false);
+        }
+      }
+    },
+    [showToast],
+  );
 
-  const handleAddPersonal = async (input: AddPersonalResolverInput) => {
-    const nextCatalog = await api.addPersonalResolver(input);
-    setCatalog(nextCatalog);
-    showToast("ok", t.toasts.personalSaved);
-  };
+  const handleAddPersonal = useCallback(
+    async (input: AddPersonalResolverInput) => {
+      const nextCatalog = await api.addPersonalResolver(input);
+      setCatalog(nextCatalog);
+      showToast("ok", t.toasts.personalSaved);
+    },
+    [showToast, t.toasts.personalSaved],
+  );
 
-  const handleDeleteCustom = async (id: string) => {
-    const nextCatalog = await api.deleteCustomResolver(id);
-    setCatalog(nextCatalog);
-    showToast("ok", t.toasts.customDeleted);
-  };
+  const handleDeleteCustom = useCallback(
+    async (id: string) => {
+      if (busyIdRef.current !== null) return;
+      setBusy(`delete-${id}`);
+      try {
+        const nextCatalog = await api.deleteCustomResolver(id);
+        setCatalog(nextCatalog);
+        setDeepResolverId((prev) => pickValidResolverId(prev === id ? "" : prev, nextCatalog));
+        if (statusRef.current?.settings.activeResolverId === id) {
+          setStatus((prev) =>
+            prev ? { ...prev, settings: { ...prev.settings, activeResolverId: null } } : prev,
+          );
+        }
+        showToast("ok", t.toasts.customDeleted);
+      } catch (err) {
+        showToast("err", String(err));
+      } finally {
+        setBusy(null);
+      }
+    },
+    [setBusy, showToast, t.toasts.customDeleted],
+  );
 
-  const handleInstallService = async () => {
+  const handleInstallService = useCallback(async () => {
+    if (busyIdRef.current !== null) return;
+    setBusy("service-install");
     try {
       await api.installBackgroundService();
       showToast("ok", t.toasts.serviceInstalled);
       await loadAll();
     } catch (err) {
       showToast("err", String(err));
+    } finally {
+      setBusy(null);
     }
-  };
+  }, [loadAll, setBusy, showToast, t.toasts.serviceInstalled]);
 
-  const handleUninstallService = async () => {
+  const handleUninstallService = useCallback(async () => {
+    if (busyIdRef.current !== null) return;
+    setBusy("service-uninstall");
     try {
       await api.uninstallBackgroundService();
       showToast("ok", t.toasts.serviceUninstalled);
       await loadAll();
     } catch (err) {
       showToast("err", String(err));
+    } finally {
+      setBusy(null);
     }
-  };
+  }, [loadAll, setBusy, showToast, t.toasts.serviceUninstalled]);
 
-  const handleExportBundle = async () => {
-    const bundle = await api.exportUserConfig();
-    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "dnsplane-config.json";
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast("ok", t.toasts.configExported);
-  };
-
-  const handleImportBundle = async (bundle: UserBundle) => {
+  const handleExportBundle = useCallback(async () => {
     try {
-      await api.importUserConfig(bundle);
-      showToast("ok", t.toasts.configImported);
-      await loadAll();
+      const bundle = await api.exportUserConfig();
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "dnsplane-config.json";
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast("ok", t.toasts.configExported);
     } catch (err) {
       showToast("err", String(err));
     }
-  };
+  }, [showToast, t.toasts.configExported]);
 
-  const handleInstallUpdate = useCallback(async () => {
-    setUpdatePhase("installing");
-    setUpdateError(null);
-    try {
-      await api.installDownloadedUpdate();
-    } catch (err) {
-      const msg = String(err);
-      setUpdatePhase("error");
-      setUpdateError(msg);
-      showToast("err", msg);
-    }
-  }, [showToast]);
-
-  const handleDownloadUpdate = useCallback(async () => {
-    setUpdatePhase("downloading");
-    setUpdateError(null);
-    setUpdateProgress({
-      status: "downloading",
-      version: updateInfo?.latestVersion ?? "",
-      downloadedBytes: 0,
-      totalBytes: updateInfo?.assetSize ?? null,
-      percent: 0,
-    });
-    try {
-      const staged = await api.downloadAppUpdate();
-      setStagedUpdate(staged);
-      setUpdatePhase("downloaded");
-      setUpdateProgress({
-        status: "downloaded",
-        version: staged.version,
-        downloadedBytes: updateInfo?.assetSize ?? 0,
-        totalBytes: updateInfo?.assetSize ?? null,
-        percent: 100,
-      });
-      const curT = eventHandlersRef.current.t;
-      showToast("ok", `${curT.settings.updateReadyToast} (v${staged.version})`, {
-        label: curT.settings.restartNow,
-        onClick: () => void handleInstallUpdate(),
-      });
-    } catch (err) {
-      const msg = String(err);
-      setUpdatePhase("error");
-      setUpdateError(msg);
-      showToast("err", msg);
-    }
-  }, [handleInstallUpdate, showToast, updateInfo]);
-
-  const handleCheckUpdate = async () => {
-    setCheckingUpdate(true);
-    try {
-      const info = await api.checkAppUpdate();
-      setUpdateInfo(info);
-      if (stagedUpdate && stagedUpdate.version !== info.latestVersion) {
-        setStagedUpdate(null);
-        setUpdatePhase("idle");
-        setUpdateProgress(null);
+  const handleImportBundle = useCallback(
+    async (bundle: UserBundle) => {
+      try {
+        await api.importUserConfig(bundle);
+        showToast("ok", t.toasts.configImported);
+        await loadAll({ syncTheme: true });
+      } catch (err) {
+        showToast("err", String(err));
       }
-      if (info.hasUpdate) {
-        showToast("info", `${t.settings.updateAvailable}: v${info.latestVersion}`, {
-          label: info.assetUrl ? t.settings.downloadUpdate : t.settings.openRelease,
-          onClick: () => {
-            if (info.assetUrl) {
-              setActiveTab("settings");
-              void handleDownloadUpdate();
-            } else {
-              void api.openReleaseUrl(info.releaseUrl);
-            }
-          },
-        });
-      } else {
-        showToast("ok", `${t.settings.upToDate} (v${info.currentVersion})`);
+    },
+    [loadAll, showToast, t.toasts.configImported],
+  );
+
+  const closePalette = useCallback(() => setPaletteOpen(false), []);
+  const closeAddModal = useCallback(() => setAddModalOpen(false), []);
+
+  // Poll Split-DNS Live Query Log + proxy stats every 2s when visible, running, and unpaused
+  const proxyRunning = Boolean(status?.proxyStats?.running);
+  useEffect(() => {
+    if (activeTab !== "split-dns" || !proxyRunning || queryLog.paused) return;
+    let cancelled = false;
+    let inFlight = false;
+
+    const poll = async () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      try {
+        const [qlog, st] = await Promise.all([api.getQueryLog(120), api.getFullStatus()]);
+        if (cancelled) return;
+        setQueryLog(qlog);
+        setStatus((prev) => (prev ? { ...prev, proxyStats: st.proxyStats } : prev));
+      } catch {
+        // Ignore transient poll errors; next tick retries silently
+      } finally {
+        inFlight = false;
       }
-    } catch (err) {
-      showToast("err", `${t.settings.updateCheckFailed}: ${String(err)}`);
-    } finally {
-      setCheckingUpdate(false);
-    }
-  };
+    };
+
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 2000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeTab, proxyRunning, queryLog.paused]);
 
   const eventHandlersRef = useRef({
-    t,
     autoWatchNetwork: true,
     captivePaused: false,
     loadAll,
@@ -405,23 +490,45 @@ export const App: React.FC = () => {
     handleToggleCaptivePause,
     handlePanicReset,
   });
-  eventHandlersRef.current = {
-    t,
-    autoWatchNetwork: status?.settings.autoWatchNetwork ?? true,
-    captivePaused: Boolean(status?.captivePaused),
+
+  useEffect(() => {
+    eventHandlersRef.current = {
+      autoWatchNetwork: status?.settings.autoWatchNetwork ?? true,
+      captivePaused: Boolean(status?.captivePaused),
+      loadAll,
+      handleProbeAll,
+      handleToggleCaptivePause,
+      handlePanicReset,
+    };
+  }, [
+    status?.settings.autoWatchNetwork,
+    status?.captivePaused,
     loadAll,
     handleProbeAll,
     handleToggleCaptivePause,
     handlePanicReset,
-  };
+  ]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let disposed = false;
-    let debounceTimer: number | undefined;
+    let networkDebounceTimer: number | undefined;
+    let statusDebounceTimer: number | undefined;
     const unlisteners: Array<() => void> = [];
 
-    void Promise.all([
+    const register = (promise: Promise<() => void>) => {
+      void promise
+        .then((fn) => {
+          if (disposed) {
+            fn();
+          } else {
+            unlisteners.push(fn);
+          }
+        })
+        .catch(() => {});
+    };
+
+    register(
       listen<string>("tray-action", (event) => {
         const h = eventHandlersRef.current;
         if (event.payload === "check") {
@@ -435,38 +542,42 @@ export const App: React.FC = () => {
           void h.handlePanicReset();
         }
       }),
-      listen<UpdateProgressEvent>("update-progress", (event) => {
-        const payload = event.payload;
-        setUpdateProgress(payload);
-        if (payload.status === "error") {
-          setUpdatePhase("error");
-          if (payload.message) setUpdateError(payload.message);
-        } else {
-          setUpdatePhase(payload.status);
-        }
-      }),
+    );
+
+    register(
       listen("network-changed", () => {
         const h = eventHandlersRef.current;
         if (!h.autoWatchNetwork) return;
-        window.clearTimeout(debounceTimer);
-        debounceTimer = window.setTimeout(() => {
+        window.clearTimeout(networkDebounceTimer);
+        networkDebounceTimer = window.setTimeout(() => {
           void h.loadAll();
         }, 600);
       }),
-    ]).then((fns) => {
-      if (disposed) {
-        fns.forEach((fn) => fn());
-      } else {
-        unlisteners.push(...fns);
-      }
-    });
+    );
+
+    register(
+      listen("status-changed", () => {
+        const h = eventHandlersRef.current;
+        window.clearTimeout(statusDebounceTimer);
+        statusDebounceTimer = window.setTimeout(() => {
+          void h.loadAll();
+        }, 150);
+      }),
+    );
 
     return () => {
       disposed = true;
-      window.clearTimeout(debounceTimer);
+      window.clearTimeout(networkDebounceTimer);
+      window.clearTimeout(statusDebounceTimer);
       unlisteners.forEach((fn) => fn());
     };
   }, []);
+
+  const needsStatus =
+    activeTab === "overview" ||
+    activeTab === "split-dns" ||
+    activeTab === "nrpt-backups" ||
+    activeTab === "settings";
 
   return (
     <div className="flex h-full w-full overflow-hidden">
@@ -477,7 +588,7 @@ export const App: React.FC = () => {
         onSelect={setActiveTab}
         t={t}
         flaggedNrptCount={status?.nrpt.flaggedCount ?? 0}
-        proxyRunning={Boolean(status?.proxyStats?.running)}
+        proxyRunning={proxyRunning}
         activeResolverName={activeResolverName}
         hasUpdate={Boolean(updateInfo?.hasUpdate)}
       />
@@ -490,7 +601,7 @@ export const App: React.FC = () => {
             void handleUpdateSettings({ language: lang === "ru" ? "en" : "ru" })
           }
           resolvedScheme={resolvedScheme}
-          onToggleTheme={toggleQuickTheme}
+          onToggleTheme={handleToggleQuickTheme}
           compact={compact}
           onToggleSidebar={() => {
             setCompact((prev) => {
@@ -503,11 +614,20 @@ export const App: React.FC = () => {
               return next;
             });
           }}
-          pageName={t.nav[activeTab === "split-dns" ? "splitDns" : activeTab === "nrpt-backups" ? "nrptBackups" : activeTab]}
+          pageName={
+            t.nav[
+              activeTab === "split-dns"
+                ? "splitDns"
+                : activeTab === "nrpt-backups"
+                  ? "nrptBackups"
+                  : activeTab
+            ]
+          }
           onRefresh={() => void loadAll()}
           refreshing={refreshing}
+          busy={busyId !== null}
           vpnActive={Boolean(status?.network.vpn.active)}
-          proxyRunning={Boolean(status?.proxyStats?.running)}
+          proxyRunning={proxyRunning}
           captivePaused={Boolean(status?.captivePaused)}
           onToggleCaptivePause={() => void handleToggleCaptivePause()}
           onPanicReset={() => void handlePanicReset()}
@@ -516,6 +636,36 @@ export const App: React.FC = () => {
 
         <main className="dp-workspace flex-1 overflow-y-auto scroller">
           <div className="max-w-6xl mx-auto">
+            {status === null && !refreshing && needsStatus && (
+              <section
+                role="alert"
+                className="dp-card p-6 max-w-lg mx-auto mt-10 space-y-3 text-center"
+              >
+                <div className="flex items-center justify-center gap-2 text-[14px] font-semibold">
+                  <AlertCircle size={16} style={{ color: "var(--error)" }} />
+                  <span>{t.startup.loadFailedTitle}</span>
+                </div>
+                {loadError && (
+                  <p
+                    className="mono text-[12px] m-0 break-words selectable"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {loadError}
+                  </p>
+                )}
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void loadAll({ syncTheme: true })}
+                    className="dp-btn dp-btn-primary"
+                  >
+                    <RefreshCw size={13} />
+                    {t.startup.retry}
+                  </button>
+                </div>
+              </section>
+            )}
+
             {status && activeTab === "overview" && (
               <OverviewView
                 t={t}
@@ -572,17 +722,29 @@ export const App: React.FC = () => {
                   }
                 }}
                 onStopProxy={async () => {
-                  await api.stopSplitDnsProxy();
-                  showToast("ok", t.toasts.splitProxyStopped);
-                  await loadAll();
+                  try {
+                    await api.stopSplitDnsProxy();
+                    showToast("ok", t.toasts.splitProxyStopped);
+                    await loadAll();
+                  } catch (err) {
+                    showToast("err", String(err));
+                  }
                 }}
                 onToggleLogPause={async (paused) => {
-                  await api.setQueryLogPaused(paused);
-                  setQueryLog((prev) => ({ ...prev, paused }));
+                  try {
+                    await api.setQueryLogPaused(paused);
+                    setQueryLog((prev) => ({ ...prev, paused }));
+                  } catch (err) {
+                    showToast("err", String(err));
+                  }
                 }}
                 onClearLog={async () => {
-                  await api.clearQueryLog();
-                  setQueryLog((prev) => ({ ...prev, events: [] }));
+                  try {
+                    await api.clearQueryLog();
+                    setQueryLog((prev) => ({ ...prev, events: [] }));
+                  } catch (err) {
+                    showToast("err", String(err));
+                  }
                 }}
               />
             )}
@@ -603,6 +765,8 @@ export const App: React.FC = () => {
                   setAuditingBrowsers(true);
                   try {
                     setBrowsers(await api.runBrowserAudit());
+                  } catch (err) {
+                    showToast("err", String(err));
                   } finally {
                     setAuditingBrowsers(false);
                   }
@@ -611,7 +775,7 @@ export const App: React.FC = () => {
                 onSetBrowserPolicy={async (
                   browserId: string,
                   mode: BrowserPolicyMode,
-                  resolverId?: string
+                  resolverId?: string,
                 ) => {
                   setBrowserPolicyBusyId(browserId);
                   try {
@@ -632,6 +796,8 @@ export const App: React.FC = () => {
                   setCheckingCaptive(true);
                   try {
                     setCaptive(await api.runCaptivePortalCheck());
+                  } catch (err) {
+                    showToast("err", String(err));
                   } finally {
                     setCheckingCaptive(false);
                   }
@@ -646,7 +812,8 @@ export const App: React.FC = () => {
                 backups={backups}
                 busy={busyId !== null}
                 onCleanNrpt={async () => {
-                  setBusyId("nrpt");
+                  if (busyIdRef.current !== null) return;
+                  setBusy("nrpt");
                   try {
                     const n = await api.cleanNrpt();
                     showToast("ok", `${t.toasts.nrptCleaned}: ${n}`);
@@ -654,19 +821,27 @@ export const App: React.FC = () => {
                   } catch (err) {
                     showToast("err", String(err));
                   } finally {
-                    setBusyId(null);
+                    setBusy(null);
                   }
                 }}
                 onRestoreBackup={async (id, restoreNrpt) => {
-                  setBusyId(id);
+                  if (busyIdRef.current !== null) return;
+                  setBusy(id);
                   try {
                     const outcome = await api.restoreBackup(id, restoreNrpt);
-                    showToast("ok", [`${t.toasts.backupRestored} ${id}`, ...outcome.warnings].join(" "));
-                    await loadAll();
+                    if (outcome.success) {
+                      showToast(
+                        "ok",
+                        [`${t.toasts.backupRestored} ${id}`, ...outcome.warnings].join(" "),
+                      );
+                      await loadAll();
+                    } else {
+                      showToast("err", outcome.error ?? t.toasts.restoreFailed);
+                    }
                   } catch (err) {
                     showToast("err", String(err));
                   } finally {
-                    setBusyId(null);
+                    setBusy(null);
                   }
                 }}
               />
@@ -685,6 +860,7 @@ export const App: React.FC = () => {
                   try {
                     const next = await api.syncCatalog();
                     setCatalog(next);
+                    setDeepResolverId((prev) => pickValidResolverId(prev, next));
                     showToast("ok", `${t.toasts.catalogSynced} (${next.resolvers.length})`);
                   } catch (err) {
                     showToast("err", String(err));
@@ -705,7 +881,7 @@ export const App: React.FC = () => {
                 onCheckUpdate={handleCheckUpdate}
                 onDownloadUpdate={handleDownloadUpdate}
                 onInstallUpdate={handleInstallUpdate}
-                onOpenReleaseUrl={(url) => api.openReleaseUrl(url)}
+                onOpenReleaseUrl={handleOpenExternalUrl}
               />
             )}
           </div>
@@ -715,7 +891,7 @@ export const App: React.FC = () => {
       {/* Native <dialog closedby="any"> modals */}
       <CommandPalette
         open={paletteOpen}
-        onClose={() => setPaletteOpen(false)}
+        onClose={closePalette}
         t={t}
         resolvers={resolvers}
         onNavigate={setActiveTab}
@@ -726,16 +902,12 @@ export const App: React.FC = () => {
 
       <AddResolverModal
         open={addModalOpen}
-        onClose={() => setAddModalOpen(false)}
+        onClose={closeAddModal}
         onSubmit={handleAddPersonal}
         t={t}
       />
 
-      <ToastHost
-        toasts={toasts}
-        onDismiss={dismissToast}
-        dismissLabel={t.toasts.dismiss}
-      />
+      <ToastHost toasts={toasts} onDismiss={dismissToast} dismissLabel={t.toasts.dismiss} />
     </div>
   );
 };
