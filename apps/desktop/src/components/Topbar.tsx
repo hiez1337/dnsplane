@@ -15,6 +15,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Language } from "../types/ipc";
 import type { Messages } from "../i18n/messages";
 import { isTauriRuntime } from "../lib/tauriApi";
+import { handleTitlebarPointerDown } from "../lib/windowDrag";
 
 interface TopbarProps {
   t: Messages;
@@ -65,7 +66,7 @@ export const Topbar: React.FC<TopbarProps> = ({
 
   return (
     <header
-      data-tauri-drag-region
+      onPointerDown={(e) => handleTitlebarPointerDown(e)}
       style={{
         height: "var(--topbar-height)",
         backgroundColor: "var(--topbar-bg)",

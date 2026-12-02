@@ -608,3 +608,16 @@ pub async fn check_app_update() -> Result<ReleaseUpdateInfo, String> {
 pub fn open_release_url(url: String) -> Result<(), String> {
     open_https_url_in_browser(&url).map_err(|e| e.to_string())
 }
+
+#[tauri::command]
+pub fn start_window_drag(window: tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+        let pressed = unsafe { (GetAsyncKeyState(i32::from(VK_LBUTTON)) as u16 & 0x8000) != 0 };
+        if !pressed {
+            return Ok(());
+        }
+    }
+    window.start_dragging().map_err(|e| e.to_string())
+}

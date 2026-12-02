@@ -9,6 +9,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import type { Messages } from "../i18n/messages";
+import { handleTitlebarPointerDown } from "../lib/windowDrag";
 
 export type NavTab =
   | "overview"
@@ -76,7 +77,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <aside className="dp-sidebar" data-compact={compact}>
-      <div className="dp-brand" data-tauri-drag-region>
+      <div
+        className="dp-brand"
+        onPointerDown={(e) => handleTitlebarPointerDown(e)}
+      >
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <rect
             x="1.5"

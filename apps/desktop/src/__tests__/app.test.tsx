@@ -5,6 +5,7 @@ import { KNOWN_ICON_IDS, ProviderIcon } from "../components/ProviderIcon";
 import { ToastHost } from "../components/ToastHost";
 import { App } from "../App";
 import { api } from "../lib/tauriApi";
+import { handleTitlebarPointerDown } from "../lib/windowDrag";
 
 afterEach(() => {
   cleanup();
@@ -430,5 +431,59 @@ describe("DNSPlane Desktop Frontend", () => {
     expect(onDismiss).toHaveBeenCalledWith(2);
     fireEvent.click(screen.getAllByRole("button", { name: "Закрыть" })[0]);
     expect(onDismiss).toHaveBeenCalledWith(1);
+  });
+
+  it("initiates window drag only while left mouse button is held past threshold", () => {
+    const onStartDrag = vi.fn();
+    const onToggleMaximize = vi.fn();
+
+    render(
+      <div
+        data-testid="titlebar"
+        onPointerDown={(e) =>
+          handleTitlebarPointerDown(e, { onStartDrag, onToggleMaximize })
+        }
+      >
+        <button type="button">Action</button>
+      </div>
+    );
+
+    const bar = screen.getByTestId("titlebar");
+    const firePtr = (
+      target: Window | HTMLElement,
+      type: "pointerdown" | "pointermove" | "pointerup",
+      init: MouseEventInit = {}
+    ) => {
+      fireEvent(target, new MouseEvent(type, { bubbles: true, cancelable: true, ...init }));
+    };
+
+    // 1. Plain click without >=4px drag does NOT trigger drag
+    firePtr(bar, "pointerdown", { button: 0, clientX: 100, clientY: 20, detail: 1 });
+    firePtr(window, "pointermove", { buttons: 1, clientX: 102, clientY: 21 });
+    firePtr(window, "pointerup");
+    expect(onStartDrag).not.toHaveBeenCalled();
+
+    // 2. Moving without held left button (buttons: 0) does NOT trigger drag
+    firePtr(bar, "pointerdown", { button: 0, clientX: 100, clientY: 20, detail: 1 });
+    firePtr(window, "pointermove", { buttons: 0, clientX: 120, clientY: 20 });
+    expect(onStartDrag).not.toHaveBeenCalled();
+
+    // 3. Clicking interactive child button inside titlebar does NOT trigger drag
+    const btn = screen.getByRole("button", { name: "Action" });
+    firePtr(btn, "pointerdown", { button: 0, clientX: 100, clientY: 20, detail: 1 });
+    firePtr(window, "pointermove", { buttons: 1, clientX: 130, clientY: 20 });
+    expect(onStartDrag).not.toHaveBeenCalled();
+    firePtr(window, "pointerup");
+
+    // 4. Holding left button and moving >=4px triggers drag once
+    firePtr(bar, "pointerdown", { button: 0, clientX: 100, clientY: 20, detail: 1 });
+    firePtr(window, "pointermove", { buttons: 1, clientX: 106, clientY: 20 });
+    firePtr(window, "pointermove", { buttons: 1, clientX: 120, clientY: 20 });
+    expect(onStartDrag).toHaveBeenCalledTimes(1);
+
+    // 5. Double-click toggles maximize without starting drag
+    firePtr(bar, "pointerdown", { button: 0, clientX: 100, clientY: 20, detail: 2 });
+    expect(onToggleMaximize).toHaveBeenCalledTimes(1);
+    expect(onStartDrag).toHaveBeenCalledTimes(1);
   });
 });

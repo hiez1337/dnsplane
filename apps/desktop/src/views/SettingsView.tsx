@@ -243,7 +243,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <h2 className="text-[13.5px] font-semibold m-0">{t.settings.aboutTitle}</h2>
           <div className="flex items-center gap-2.5">
             <span className="mono text-[11.5px]" style={{ color: "var(--text-muted)" }}>
-              v1.1.0 · MIT License
+              v1.1.1 · MIT License
             </span>
             <button
               type="button"

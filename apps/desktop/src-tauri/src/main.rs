@@ -248,6 +248,7 @@ fn main() {
             commands::import_user_config,
             commands::check_app_update,
             commands::open_release_url,
+            commands::start_window_drag,
         ])
         .run(tauri::generate_context!())
         .expect("error while running DNSPlane");

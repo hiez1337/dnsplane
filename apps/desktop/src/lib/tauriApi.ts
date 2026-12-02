@@ -776,8 +776,8 @@ export const api = {
   checkAppUpdate: async (): Promise<ReleaseUpdateInfo> => {
     if (isTauriRuntime()) return invoke("check_app_update");
     return {
-      currentVersion: "1.1.0",
-      latestVersion: "1.1.0",
+      currentVersion: "1.1.1",
+      latestVersion: "1.1.1",
       hasUpdate: false,
       releaseUrl: "https://github.com/hiez1337/dnsplane/releases/latest",
       publishedAt: null,
@@ -789,5 +789,9 @@ export const api = {
   openReleaseUrl: async (url: string): Promise<void> => {
     if (isTauriRuntime()) return invoke("open_release_url", { url });
     window.open(url, "_blank", "noopener,noreferrer");
+  },
+
+  startWindowDrag: async (): Promise<void> => {
+    if (isTauriRuntime()) return invoke("start_window_drag");
   },
 };
