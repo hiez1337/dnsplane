@@ -2,7 +2,34 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
 
+pub const TRAY_ID: &str = "dnsplane-tray";
+
+fn load_tray_icon(app: &AppHandle) -> Option<tauri::image::Image<'static>> {
+    if let Some(icon) = app.default_window_icon() {
+        return Some(icon.clone().to_owned());
+    }
+    tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png")).ok()
+}
+
+pub fn remove_tray(app: &AppHandle) {
+    let _ = app.remove_tray_by_id(TRAY_ID);
+}
+
+pub fn sync_tray(app: &AppHandle, enabled: bool) -> tauri::Result<bool> {
+    if enabled {
+        setup_tray(app)?;
+        Ok(app.tray_by_id(TRAY_ID).is_some())
+    } else {
+        remove_tray(app);
+        Ok(false)
+    }
+}
+
 pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    if app.tray_by_id(TRAY_ID).is_some() {
+        return Ok(());
+    }
+
     let show = MenuItem::with_id(app, "show", "Open DNSPlane", true, None::<&str>)?;
     let check = MenuItem::with_id(app, "check", "Check Resolvers Now", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause5m", "Captive Portal Pause (5m)", true, None::<&str>)?;
@@ -12,12 +39,13 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 
     let menu = Menu::with_items(app, &[&show, &check, &pause, &reset, &sep, &quit])?;
 
-    let mut builder = TrayIconBuilder::with_id("dnsplane-tray")
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
-        .tooltip("DNSPlane — Encrypted DNS & Split-DNS");
+        .tooltip("DNSPlane — Encrypted DNS & Split-DNS")
+        .show_menu_on_left_click(false);
 
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
+    if let Some(icon) = load_tray_icon(app) {
+        builder = builder.icon(icon);
     }
 
     builder
@@ -37,6 +65,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             }
             "quit" => {
                 crate::save_main_window_bounds(app);
+                remove_tray(app);
                 app.exit(0);
             }
             _ => {}

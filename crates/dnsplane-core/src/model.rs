@@ -159,6 +159,8 @@ pub struct AppSettings {
     pub auto_watch_network: bool,
     pub catalog_url: String,
     pub favorite_resolver_ids: Vec<String>,
+    #[serde(default)]
+    pub settings_version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_bounds: Option<WindowBounds>,
 }
@@ -176,7 +178,7 @@ impl Default for AppSettings {
             encrypted_only_doh: true,
             enable_ipv6_doh: true,
             bypass_lan_domains: true,
-            close_to_tray: true,
+            close_to_tray: false,
             auto_watch_network: true,
             catalog_url: "https://raw.githubusercontent.com/hiez1337/dnsplane/main/catalog/resolvers.v1.json".to_string(),
             favorite_resolver_ids: vec![
@@ -185,6 +187,7 @@ impl Default for AppSettings {
                 "magicdns".to_string(),
                 "adguard-default".to_string(),
             ],
+            settings_version: 2,
             window_bounds: None,
         }
     }

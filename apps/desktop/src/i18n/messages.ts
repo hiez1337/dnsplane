@@ -217,6 +217,7 @@ export interface Messages {
     lanBypassLabel: string;
     lanBypassDesc: string;
     closeToTrayLabel: string;
+    closeToTrayDesc: string;
     catalogSync: string;
     syncNow: string;
     exportConfig: string;
@@ -230,6 +231,20 @@ export interface Messages {
     updateAvailable: string;
     openRelease: string;
     updateCheckFailed: string;
+    changelogTitle: string;
+    downloadUpdate: string;
+    downloadingUpdate: string;
+    verifyingUpdate: string;
+    extractingUpdate: string;
+    updateReady: string;
+    restartToUpdate: string;
+    installingUpdate: string;
+    retryUpdate: string;
+    viewOnGithub: string;
+    updateAvailableToast: string;
+    updateReadyToast: string;
+    goToUpdate: string;
+    restartNow: string;
   };
   toasts: {
     appliedResolver: string;
@@ -483,6 +498,7 @@ export const MESSAGES: Record<Language, Messages> = {
       lanBypassLabel: "Авто-обход локальных доменов (.local, .lan, NCSI)",
       lanBypassDesc: "Корпоративные домены Active Directory и роутера не отправляются во внешний DoH.",
       closeToTrayLabel: "Сворачивать в трей при закрытии окна",
+      closeToTrayDesc: "Когда выключено (по умолчанию), закрытие окна полностью завершает DNSPlane и WebView2. Системный DoH продолжает работать без запущенного приложения.",
       catalogSync: "Каталог и перенос конфигурации",
       syncNow: "Обновить каталог с GitHub",
       exportConfig: "Экспорт JSON",
@@ -496,6 +512,20 @@ export const MESSAGES: Record<Language, Messages> = {
       updateAvailable: "Вышла версия",
       openRelease: "Открыть релиз",
       updateCheckFailed: "Не удалось проверить обновления",
+      changelogTitle: "Что нового",
+      downloadUpdate: "Скачать обновление",
+      downloadingUpdate: "Загрузка",
+      verifyingUpdate: "Проверка SHA-256...",
+      extractingUpdate: "Распаковка обновления...",
+      updateReady: "Обновление скачано и проверено (SHA-256)",
+      restartToUpdate: "Перезапустить и обновить",
+      installingUpdate: "Применение обновления и перезапуск...",
+      retryUpdate: "Повторить",
+      viewOnGithub: "GitHub",
+      updateAvailableToast: "Доступна новая версия DNSPlane",
+      updateReadyToast: "Обновление скачано и готово к установке",
+      goToUpdate: "Обновить",
+      restartNow: "Перезапустить",
     },
     toasts: {
       appliedResolver: "Включён профиль",
@@ -759,6 +789,7 @@ export const MESSAGES: Record<Language, Messages> = {
       lanBypassLabel: "Auto-bypass local & corporate domains (.local, .lan, NCSI)",
       lanBypassDesc: "Keeps local router and Active Directory queries off public DoH upstreams.",
       closeToTrayLabel: "Minimize to system tray on window close",
+      closeToTrayDesc: "When off (default), closing the window exits DNSPlane and WebView2 completely. Windows DoH keeps working without the app running.",
       catalogSync: "Catalog & Configuration Backup",
       syncNow: "Sync Catalog from GitHub",
       exportConfig: "Export JSON",
@@ -772,6 +803,20 @@ export const MESSAGES: Record<Language, Messages> = {
       updateAvailable: "Update available",
       openRelease: "Open release",
       updateCheckFailed: "Could not check for updates",
+      changelogTitle: "What's new",
+      downloadUpdate: "Download update",
+      downloadingUpdate: "Downloading",
+      verifyingUpdate: "Verifying SHA-256...",
+      extractingUpdate: "Extracting update...",
+      updateReady: "Update downloaded & verified (SHA-256)",
+      restartToUpdate: "Restart & update",
+      installingUpdate: "Applying update & restarting...",
+      retryUpdate: "Retry",
+      viewOnGithub: "GitHub",
+      updateAvailableToast: "New DNSPlane version available",
+      updateReadyToast: "Update downloaded and ready to install",
+      goToUpdate: "Update",
+      restartNow: "Restart",
     },
     toasts: {
       appliedResolver: "Applied profile",

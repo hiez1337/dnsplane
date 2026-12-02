@@ -29,8 +29,19 @@ import type {
   ReleaseUpdateInfo,
   ResolverCatalog,
   SplitDnsRule,
+  StagedUpdateInfo,
+  UpdateProgressEvent,
   UserBundle,
 } from "./types/ipc";
+
+export type UpdatePhase =
+  | "idle"
+  | "downloading"
+  | "verifying"
+  | "extracting"
+  | "downloaded"
+  | "installing"
+  | "error";
 
 export const App: React.FC = () => {
   const [compact, setCompact] = useState(() => {
@@ -61,6 +72,10 @@ export const App: React.FC = () => {
   const [syncingCatalog, setSyncingCatalog] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<ReleaseUpdateInfo | null>(null);
+  const [updatePhase, setUpdatePhase] = useState<UpdatePhase>("idle");
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgressEvent | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [stagedUpdate, setStagedUpdate] = useState<StagedUpdateInfo | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [dryRunPreview, setDryRunPreview] = useState<ApplyOutcome | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -118,9 +133,26 @@ export const App: React.FC = () => {
   }, [showToast]);
 
   useEffect(() => {
+    let active = true;
     void loadAll();
-    void api.checkAppUpdate().then(setUpdateInfo).catch(() => {});
-  }, [loadAll]);
+    void api
+      .checkAppUpdate()
+      .then((info) => {
+        if (!active) return;
+        setUpdateInfo(info);
+        if (info.hasUpdate) {
+          const curT = eventHandlersRef.current.t;
+          showToast("info", `${curT.settings.updateAvailableToast} v${info.latestVersion}`, {
+            label: curT.settings.goToUpdate,
+            onClick: () => setActiveTab("settings"),
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [loadAll, showToast]);
 
   // Global keyboard shortcuts: Ctrl+K (palette), Ctrl+Alt+A (theme toggle)
   useEffect(() => {
@@ -285,15 +317,74 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleInstallUpdate = useCallback(async () => {
+    setUpdatePhase("installing");
+    setUpdateError(null);
+    try {
+      await api.installDownloadedUpdate();
+    } catch (err) {
+      const msg = String(err);
+      setUpdatePhase("error");
+      setUpdateError(msg);
+      showToast("err", msg);
+    }
+  }, [showToast]);
+
+  const handleDownloadUpdate = useCallback(async () => {
+    setUpdatePhase("downloading");
+    setUpdateError(null);
+    setUpdateProgress({
+      status: "downloading",
+      version: updateInfo?.latestVersion ?? "",
+      downloadedBytes: 0,
+      totalBytes: updateInfo?.assetSize ?? null,
+      percent: 0,
+    });
+    try {
+      const staged = await api.downloadAppUpdate();
+      setStagedUpdate(staged);
+      setUpdatePhase("downloaded");
+      setUpdateProgress({
+        status: "downloaded",
+        version: staged.version,
+        downloadedBytes: updateInfo?.assetSize ?? 0,
+        totalBytes: updateInfo?.assetSize ?? null,
+        percent: 100,
+      });
+      const curT = eventHandlersRef.current.t;
+      showToast("ok", `${curT.settings.updateReadyToast} (v${staged.version})`, {
+        label: curT.settings.restartNow,
+        onClick: () => void handleInstallUpdate(),
+      });
+    } catch (err) {
+      const msg = String(err);
+      setUpdatePhase("error");
+      setUpdateError(msg);
+      showToast("err", msg);
+    }
+  }, [handleInstallUpdate, showToast, updateInfo]);
+
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
     try {
       const info = await api.checkAppUpdate();
       setUpdateInfo(info);
+      if (stagedUpdate && stagedUpdate.version !== info.latestVersion) {
+        setStagedUpdate(null);
+        setUpdatePhase("idle");
+        setUpdateProgress(null);
+      }
       if (info.hasUpdate) {
         showToast("info", `${t.settings.updateAvailable}: v${info.latestVersion}`, {
-          label: t.settings.openRelease,
-          onClick: () => void api.openReleaseUrl(info.releaseUrl),
+          label: info.assetUrl ? t.settings.downloadUpdate : t.settings.openRelease,
+          onClick: () => {
+            if (info.assetUrl) {
+              setActiveTab("settings");
+              void handleDownloadUpdate();
+            } else {
+              void api.openReleaseUrl(info.releaseUrl);
+            }
+          },
         });
       } else {
         showToast("ok", `${t.settings.upToDate} (v${info.currentVersion})`);
@@ -306,6 +397,7 @@ export const App: React.FC = () => {
   };
 
   const eventHandlersRef = useRef({
+    t,
     autoWatchNetwork: true,
     captivePaused: false,
     loadAll,
@@ -314,6 +406,7 @@ export const App: React.FC = () => {
     handlePanicReset,
   });
   eventHandlersRef.current = {
+    t,
     autoWatchNetwork: status?.settings.autoWatchNetwork ?? true,
     captivePaused: Boolean(status?.captivePaused),
     loadAll,
@@ -340,6 +433,16 @@ export const App: React.FC = () => {
           }
         } else if (event.payload === "panic-reset") {
           void h.handlePanicReset();
+        }
+      }),
+      listen<UpdateProgressEvent>("update-progress", (event) => {
+        const payload = event.payload;
+        setUpdateProgress(payload);
+        if (payload.status === "error") {
+          setUpdatePhase("error");
+          if (payload.message) setUpdateError(payload.message);
+        } else {
+          setUpdatePhase(payload.status);
         }
       }),
       listen("network-changed", () => {
@@ -595,7 +698,13 @@ export const App: React.FC = () => {
                 onImportError={(msg) => showToast("err", msg)}
                 updateInfo={updateInfo}
                 checkingUpdate={checkingUpdate}
+                updatePhase={updatePhase}
+                updateProgress={updateProgress}
+                updateError={updateError}
+                stagedUpdate={stagedUpdate}
                 onCheckUpdate={handleCheckUpdate}
+                onDownloadUpdate={handleDownloadUpdate}
+                onInstallUpdate={handleInstallUpdate}
                 onOpenReleaseUrl={(url) => api.openReleaseUrl(url)}
               />
             )}

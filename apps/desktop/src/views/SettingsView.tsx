@@ -1,16 +1,32 @@
 import React, { useRef } from "react";
-import { Download, ExternalLink, RefreshCw, Upload } from "lucide-react";
+import { CheckCircle2, Download, ExternalLink, RefreshCw, RotateCw, Upload } from "lucide-react";
 import type {
   AppSettings,
   Language,
   ReleaseUpdateInfo,
+  StagedUpdateInfo,
   TargetMode,
   ThemeMode,
+  UpdateProgressEvent,
   UserBundle,
 } from "../types/ipc";
 import type { Messages } from "../i18n/messages";
+import type { UpdatePhase } from "../App";
 import { Select } from "../components/Select";
 import { Switch } from "../components/Switch";
+import { ReleaseNotes } from "../components/ReleaseNotes";
+
+function formatBytesMb(bytes?: number | null): string | null {
+  if (!bytes || bytes <= 0) return null;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatReleaseDate(iso?: string | null): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString().slice(0, 10);
+}
 
 interface SettingsViewProps {
   t: Messages;
@@ -26,7 +42,13 @@ interface SettingsViewProps {
   onImportError?: (message: string) => void;
   updateInfo: ReleaseUpdateInfo | null;
   checkingUpdate: boolean;
+  updatePhase: UpdatePhase;
+  updateProgress: UpdateProgressEvent | null;
+  updateError: string | null;
+  stagedUpdate: StagedUpdateInfo | null;
   onCheckUpdate: () => Promise<void>;
+  onDownloadUpdate: () => Promise<void>;
+  onInstallUpdate: () => Promise<void>;
   onOpenReleaseUrl: (url: string) => Promise<void>;
 }
 
@@ -44,7 +66,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onImportError,
   updateInfo,
   checkingUpdate,
+  updatePhase,
+  updateProgress,
+  updateError,
+  stagedUpdate,
   onCheckUpdate,
+  onDownloadUpdate,
+  onInstallUpdate,
   onOpenReleaseUrl,
 }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -176,7 +204,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {
               key: "closeToTray" as const,
               label: t.settings.closeToTrayLabel,
-              desc: null,
+              desc: t.settings.closeToTrayDesc,
             },
           ].map((opt) => (
             <div
@@ -243,7 +271,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <h2 className="text-[13.5px] font-semibold m-0">{t.settings.aboutTitle}</h2>
           <div className="flex items-center gap-2.5">
             <span className="mono text-[11.5px]" style={{ color: "var(--text-muted)" }}>
-              v1.1.1 · MIT License
+              v1.1.2 · MIT License
             </span>
             <button
               type="button"
@@ -256,40 +284,199 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
           </div>
         </div>
-        {updateInfo && (
+        {updateInfo && !updateInfo.hasUpdate && (
           <div
-            className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-[12px]"
+            className="px-3 py-2 flex items-center gap-2 text-[12px]"
             style={{
-              backgroundColor: updateInfo.hasUpdate ? "var(--info-bg)" : "var(--success-bg)",
-              color: updateInfo.hasUpdate ? "var(--info)" : "var(--success)",
+              backgroundColor: "var(--success-bg)",
+              color: "var(--success)",
               borderRadius: "var(--control-radius)",
             }}
           >
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="font-semibold">
-                {updateInfo.hasUpdate
-                  ? `${t.settings.updateAvailable}: v${updateInfo.latestVersion}`
-                  : `${t.settings.upToDate} (v${updateInfo.currentVersion})`}
-              </div>
-              {updateInfo.hasUpdate && updateInfo.notesExcerpt && (
-                <div
-                  style={{ color: "var(--text-secondary)" }}
-                  className="text-[11.5px] line-clamp-2"
+            <CheckCircle2 size={14} className="shrink-0" />
+            <span className="font-medium">
+              {`${t.settings.upToDate} (v${updateInfo.currentVersion})`}
+            </span>
+          </div>
+        )}
+        {updateInfo?.hasUpdate && (
+          <div
+            className="p-3.5 space-y-3"
+            style={{
+              backgroundColor: "var(--surface-elevated)",
+              border: "1px solid var(--border-strong)",
+              borderRadius: "var(--control-radius)",
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className="dp-badge font-semibold"
+                  style={{ backgroundColor: "var(--info-bg)", color: "var(--info)" }}
                 >
-                  {updateInfo.notesExcerpt}
-                </div>
-              )}
-            </div>
-            {updateInfo.hasUpdate && (
+                  {`${t.settings.updateAvailable}: v${updateInfo.latestVersion}`}
+                </span>
+                {formatReleaseDate(updateInfo.publishedAt) && (
+                  <span className="mono text-[11px]" style={{ color: "var(--text-muted)" }}>
+                    {formatReleaseDate(updateInfo.publishedAt)}
+                  </span>
+                )}
+                {formatBytesMb(updateInfo.assetSize) && (
+                  <span className="mono text-[11px]" style={{ color: "var(--text-muted)" }}>
+                    {formatBytesMb(updateInfo.assetSize)}
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => void onOpenReleaseUrl(updateInfo.releaseUrl)}
-                className="dp-btn dp-btn-primary h-7 px-2.5 text-[11.5px] shrink-0"
+                className="dp-btn h-7 px-2.5 text-[11.5px]"
               >
                 <ExternalLink size={11} />
-                {t.settings.openRelease}
+                {t.settings.viewOnGithub}
               </button>
+            </div>
+
+            {(updateInfo.releaseNotes || updateInfo.notesExcerpt) && (
+              <div
+                className="p-3 space-y-2"
+                style={{
+                  backgroundColor: "var(--surface-bg)",
+                  border: "1px solid var(--border-subtle)",
+                  borderRadius: "var(--control-radius)",
+                }}
+              >
+                <div
+                  className="text-[11px] font-semibold uppercase tracking-wider"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {t.settings.changelogTitle}
+                </div>
+                <ReleaseNotes
+                  markdown={updateInfo.releaseNotes ?? updateInfo.notesExcerpt}
+                />
+              </div>
             )}
+
+            {(updatePhase === "downloading" ||
+              updatePhase === "verifying" ||
+              updatePhase === "extracting") && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[12px]">
+                  <span className="font-medium" style={{ color: "var(--text-primary)" }}>
+                    {updatePhase === "verifying"
+                      ? t.settings.verifyingUpdate
+                      : updatePhase === "extracting"
+                        ? t.settings.extractingUpdate
+                        : `${t.settings.downloadingUpdate} v${updateInfo.latestVersion}...`}
+                  </span>
+                  <span className="mono text-[11.5px]" style={{ color: "var(--text-muted)" }}>
+                    {[
+                      formatBytesMb(updateProgress?.downloadedBytes) &&
+                      formatBytesMb(updateProgress?.totalBytes ?? updateInfo.assetSize)
+                        ? `${formatBytesMb(updateProgress?.downloadedBytes)} / ${formatBytesMb(updateProgress?.totalBytes ?? updateInfo.assetSize)}`
+                        : null,
+                      updateProgress?.percent !== null && updateProgress?.percent !== undefined
+                        ? `${updateProgress.percent}%`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={updateProgress?.percent ?? 0}
+                  className="h-1.5 w-full overflow-hidden rounded-full"
+                  style={{ backgroundColor: "var(--border-subtle)" }}
+                >
+                  <div
+                    className="h-full transition-[width] duration-150 ease-out rounded-full"
+                    style={{
+                      width: `${Math.max(4, updateProgress?.percent ?? 100)}%`,
+                      backgroundColor: "var(--accent)",
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {updatePhase === "error" && updateError && (
+              <div
+                className="px-2.5 py-2 text-[11.5px] selectable"
+                style={{
+                  backgroundColor: "var(--error-bg)",
+                  color: "var(--error)",
+                  borderRadius: "var(--control-radius)",
+                }}
+              >
+                {updateError}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              {updatePhase === "downloaded" ? (
+                <>
+                  <div className="flex items-center gap-1.5 text-[12px] font-medium" style={{ color: "var(--success)" }}>
+                    <CheckCircle2 size={14} className="shrink-0" />
+                    <span>
+                      {t.settings.updateReady}
+                      {stagedUpdate ? ` · ${stagedUpdate.sha256.slice(0, 12)}` : ""}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void onInstallUpdate()}
+                    className="dp-btn dp-btn-primary h-7.5 px-3 text-[12px]"
+                  >
+                    <RotateCw size={12} />
+                    {t.settings.restartToUpdate}
+                  </button>
+                </>
+              ) : updatePhase === "installing" ? (
+                <div className="flex items-center gap-2 text-[12px]" style={{ color: "var(--text-secondary)" }}>
+                  <RefreshCw size={13} className="animate-spin" />
+                  <span>{t.settings.installingUpdate}</span>
+                </div>
+              ) : updateInfo.assetUrl ? (
+                <div className="flex flex-wrap items-center gap-2 ml-auto">
+                  {updatePhase === "error" && (
+                    <button
+                      type="button"
+                      onClick={() => void onOpenReleaseUrl(updateInfo.releaseUrl)}
+                      className="dp-btn h-7.5 px-3 text-[12px]"
+                    >
+                      <ExternalLink size={12} />
+                      {t.settings.openRelease}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={
+                      updatePhase === "downloading" ||
+                      updatePhase === "verifying" ||
+                      updatePhase === "extracting"
+                    }
+                    onClick={() => void onDownloadUpdate()}
+                    className="dp-btn dp-btn-primary h-7.5 px-3 text-[12px]"
+                  >
+                    <Download size={12} />
+                    {updatePhase === "error" ? t.settings.retryUpdate : t.settings.downloadUpdate}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void onOpenReleaseUrl(updateInfo.releaseUrl)}
+                  className="dp-btn dp-btn-primary h-7.5 px-3 text-[12px] ml-auto"
+                >
+                  <ExternalLink size={12} />
+                  {t.settings.openRelease}
+                </button>
+              )}
+            </div>
           </div>
         )}
         <p style={{ color: "var(--text-secondary)" }} className="text-[12.5px] m-0">

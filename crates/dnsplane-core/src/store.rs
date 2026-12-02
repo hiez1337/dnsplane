@@ -54,7 +54,17 @@ impl ConfigStore {
     }
 
     pub fn load_settings(&self) -> AppSettings {
-        read_json(&self.settings_path()).unwrap_or_default()
+        match read_json::<AppSettings>(&self.settings_path()) {
+            Ok(mut settings) => {
+                if settings.settings_version < 2 {
+                    settings.close_to_tray = false;
+                    settings.settings_version = 2;
+                    let _ = self.save_settings(&settings);
+                }
+                settings
+            }
+            Err(_) => AppSettings::default(),
+        }
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> Result<()> {
@@ -287,5 +297,46 @@ mod tests {
             .unwrap();
         assert_ne!(first.id, second.id);
         assert_eq!(store.list_backups().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn settings_migrate_pre_v2_close_to_tray_default_and_preserve_v2_opt_in() {
+        let dir = tempdir().unwrap();
+        let store = ConfigStore::new(dir.path().to_path_buf()).unwrap();
+
+        // Missing file -> defaults have close_to_tray == false and settings_version == 2
+        let fresh = store.load_settings();
+        assert!(!fresh.close_to_tray);
+        assert_eq!(fresh.settings_version, 2);
+
+        // Pre-v2 file (no settingsVersion field, old closeToTray: true default) -> migrates once
+        let legacy_json = r#"{
+  "mode": "os-native-doh",
+  "theme": "dark",
+  "language": "ru",
+  "targetMode": "auto",
+  "activeResolverId": null,
+  "defaultSplitUpstreamId": "cloudflare",
+  "fallbackSplitUpstreamIds": ["google"],
+  "encryptedOnlyDoh": true,
+  "enableIpv6Doh": true,
+  "bypassLanDomains": true,
+  "closeToTray": true,
+  "autoWatchNetwork": true,
+  "catalogUrl": "https://example.invalid/catalog.json",
+  "favoriteResolverIds": []
+}"#;
+        fs::write(store.root_dir().join("settings.json"), legacy_json).unwrap();
+        let migrated = store.load_settings();
+        assert!(!migrated.close_to_tray);
+        assert_eq!(migrated.settings_version, 2);
+
+        // Explicit v2 opt-in -> preserved across reloads
+        let mut opted_in = migrated;
+        opted_in.close_to_tray = true;
+        store.save_settings(&opted_in).unwrap();
+        let reloaded = store.load_settings();
+        assert!(reloaded.close_to_tray);
+        assert_eq!(reloaded.settings_version, 2);
     }
 }

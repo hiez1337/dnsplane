@@ -16,6 +16,7 @@ import type {
   ResolverCatalog,
   ServiceInstallStatus,
   SplitDnsRule,
+  StagedUpdateInfo,
   TargetMode,
   UserBundle,
 } from "../types/ipc";
@@ -272,10 +273,11 @@ let mockSettings: AppSettings = {
   encryptedOnlyDoh: true,
   enableIpv6Doh: true,
   bypassLanDomains: true,
-  closeToTray: true,
+  closeToTray: false,
   autoWatchNetwork: true,
   catalogUrl: "https://raw.githubusercontent.com/hiez1337/dnsplane/main/catalog/resolvers.v1.json",
   favoriteResolverIds: ["cloudflare", "geohide", "magicdns", "adguard-default"],
+  settingsVersion: 2,
 };
 
 let mockRules: SplitDnsRule[] = [
@@ -776,14 +778,33 @@ export const api = {
   checkAppUpdate: async (): Promise<ReleaseUpdateInfo> => {
     if (isTauriRuntime()) return invoke("check_app_update");
     return {
-      currentVersion: "1.1.1",
-      latestVersion: "1.1.1",
+      currentVersion: "1.1.2",
+      latestVersion: "1.1.2",
       hasUpdate: false,
       releaseUrl: "https://github.com/hiez1337/dnsplane/releases/latest",
       publishedAt: null,
       notesExcerpt: null,
+      releaseNotes: null,
       assetUrl: null,
+      assetName: null,
+      assetSize: null,
+      checksumsUrl: null,
     };
+  },
+
+  downloadAppUpdate: async (): Promise<StagedUpdateInfo> => {
+    if (isTauriRuntime()) return invoke("download_app_update");
+    return {
+      version: "1.1.2",
+      sha256: "0000000000000000000000000000000000000000000000000000000000000000",
+      stagedDir: "updates/v1.1.2/staged",
+      stagedExePath: "updates/v1.1.2/staged/dnsplane.exe",
+      zipPath: "updates/v1.1.2/dnsplane-v1.1.2-windows-x64.zip",
+    };
+  },
+
+  installDownloadedUpdate: async (): Promise<void> => {
+    if (isTauriRuntime()) return invoke("install_downloaded_update");
   },
 
   openReleaseUrl: async (url: string): Promise<void> => {

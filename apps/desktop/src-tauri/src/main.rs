@@ -3,6 +3,7 @@
 mod cli;
 mod commands;
 mod tray;
+mod updater;
 
 use clap::Parser;
 use cli::{Cli, run_cli_command, run_internal_apply};
@@ -135,6 +136,10 @@ pub fn save_main_window_bounds(app: &tauri::AppHandle) {
     let _ = state.store.save_settings(&settings);
 }
 
+fn should_hide_to_tray(close_to_tray: bool, tray_present: bool) -> bool {
+    close_to_tray && tray_present
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() > 1 {
@@ -173,7 +178,9 @@ fn main() {
 
     let store = ConfigStore::new(ConfigStore::default_app_dir())
         .unwrap_or_else(|_| ConfigStore::new(std::env::temp_dir().join("DNSPlane")).expect("temp store"));
-    let initial_bounds = store.load_settings().window_bounds.clone();
+    let initial_settings = store.load_settings();
+    let initial_bounds = initial_settings.window_bounds.clone();
+    let initial_close_to_tray = initial_settings.close_to_tray;
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -183,6 +190,7 @@ fn main() {
             store,
             captive_pause: Arc::new(Mutex::new(None)),
             save_rules_lock: Mutex::new(()),
+            staged_update: Arc::new(Mutex::new(None)),
         })
         .setup(move |app| {
             if let Some(win) = app.get_webview_window("main")
@@ -190,7 +198,11 @@ fn main() {
             {
                 restore_main_window_bounds(&win, bounds);
             }
-            let _ = tray::setup_tray(app.handle());
+            if initial_close_to_tray
+                && let Err(err) = tray::sync_tray(app.handle(), true)
+            {
+                tracing::warn!("failed to create system tray icon: {err}");
+            }
 
             // Start zero-CPU push Windows network interface watcher
             let handle = app.handle().clone();
@@ -210,9 +222,14 @@ fn main() {
                 let app = window.app_handle();
                 save_main_window_bounds(app);
                 let state = app.state::<AppState>();
-                if state.store.load_settings().close_to_tray {
+                let settings = state.store.load_settings();
+                let tray_present = app.tray_by_id(tray::TRAY_ID).is_some();
+                if should_hide_to_tray(settings.close_to_tray, tray_present) {
                     api.prevent_close();
                     let _ = window.hide();
+                } else {
+                    tray::remove_tray(app);
+                    app.exit(0);
                 }
             }
         })
@@ -247,6 +264,8 @@ fn main() {
             commands::export_user_config,
             commands::import_user_config,
             commands::check_app_update,
+            commands::download_app_update,
+            commands::install_downloaded_update,
             commands::open_release_url,
             commands::start_window_drag,
         ])
@@ -281,5 +300,13 @@ mod tests {
         assert!(!bounds_is_on_any_monitor(-32_000, -32_000, 1220, 780, &monitors));
         assert!(!bounds_is_on_any_monitor(4200, 100, 1220, 780, &monitors));
         assert!(!bounds_is_on_any_monitor(100, 1060, 1220, 780, &monitors));
+    }
+
+    #[test]
+    fn closes_process_unless_both_close_to_tray_and_tray_present() {
+        assert!(should_hide_to_tray(true, true));
+        assert!(!should_hide_to_tray(true, false));
+        assert!(!should_hide_to_tray(false, true));
+        assert!(!should_hide_to_tray(false, false));
     }
 }

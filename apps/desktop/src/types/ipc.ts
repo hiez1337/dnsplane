@@ -82,7 +82,35 @@ export interface ReleaseUpdateInfo {
   releaseUrl: string;
   publishedAt?: string | null;
   notesExcerpt?: string | null;
+  releaseNotes?: string | null;
   assetUrl?: string | null;
+  assetName?: string | null;
+  assetSize?: number | null;
+  checksumsUrl?: string | null;
+}
+
+export type UpdateProgressStatus =
+  | "downloading"
+  | "verifying"
+  | "extracting"
+  | "downloaded"
+  | "error";
+
+export interface UpdateProgressEvent {
+  status: UpdateProgressStatus;
+  version: string;
+  downloadedBytes: number;
+  totalBytes?: number | null;
+  percent?: number | null;
+  message?: string | null;
+}
+
+export interface StagedUpdateInfo {
+  version: string;
+  sha256: string;
+  stagedDir: string;
+  stagedExePath: string;
+  zipPath: string;
 }
 
 export interface AppSettings {
@@ -100,6 +128,7 @@ export interface AppSettings {
   autoWatchNetwork: boolean;
   catalogUrl: string;
   favoriteResolverIds: string[];
+  settingsVersion?: number;
   windowBounds?: WindowBounds | null;
 }
 

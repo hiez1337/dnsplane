@@ -26,7 +26,7 @@ dnsplane-win = { path = "../../../crates/dnsplane-win" }
 parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"
 tokio.workspace = true
 tracing.workspace = true

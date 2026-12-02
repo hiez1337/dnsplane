@@ -356,13 +356,17 @@ describe("DNSPlane Desktop Frontend", () => {
 
   it("toggles Settings switches, checks for GitHub updates, and handles ToastHost queue", async () => {
     const updateSpy = vi.spyOn(api, "checkAppUpdate").mockResolvedValueOnce({
-      currentVersion: "1.1.0",
-      latestVersion: "1.1.0",
+      currentVersion: "1.1.2",
+      latestVersion: "1.1.2",
       hasUpdate: false,
       releaseUrl: "https://github.com/hiez1337/dnsplane/releases/latest",
       publishedAt: null,
       notesExcerpt: null,
+      releaseNotes: null,
       assetUrl: null,
+      assetName: null,
+      assetSize: null,
+      checksumsUrl: null,
     });
 
     render(<App />);
@@ -371,38 +375,65 @@ describe("DNSPlane Desktop Frontend", () => {
     fireEvent.click(screen.getByRole("button", { name: "Настройки" }));
     const main = screen.getByRole("main");
 
-    // Verify Switch replaces native checkboxes and toggles aria-checked cleanly
+    // Verify Switch defaults to closeToTray=false and toggles aria-checked cleanly
     const traySwitch = within(main).getByRole("switch", {
       name: "Сворачивать в трей при закрытии окна",
     });
-    expect(traySwitch.getAttribute("aria-checked")).toBe("true");
+    expect(traySwitch.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(traySwitch);
     await waitFor(() => {
-      expect(traySwitch.getAttribute("aria-checked")).toBe("false");
+      expect(traySwitch.getAttribute("aria-checked")).toBe("true");
     });
 
-    // Check for updates -> shows update available badge in Settings and NEW pill in sidebar
+    // Check for updates -> shows structured ReleaseNotes, GitHub link, and in-app update actions
     updateSpy.mockResolvedValueOnce({
-      currentVersion: "1.1.0",
+      currentVersion: "1.1.2",
       latestVersion: "1.2.0",
       hasUpdate: true,
       releaseUrl: "https://github.com/hiez1337/dnsplane/releases/tag/v1.2.0",
       publishedAt: "2026-12-02T03:00:00Z",
       notesExcerpt: "Улучшенное автообновление",
-      assetUrl: "https://github.com/hiez1337/dnsplane/releases/download/v1.2.0/dnsplane-v1.2.0-windows-x64.zip",
+      releaseNotes:
+        "### Исправлено\n- **Автообновление**: проверка `SHA-256` и перезапуск\n- Чистое закрытие `WebView2`",
+      assetUrl:
+        "https://github.com/hiez1337/dnsplane/releases/download/v1.2.0/dnsplane-v1.2.0-windows-x64.zip",
+      assetName: "dnsplane-v1.2.0-windows-x64.zip",
+      assetSize: 6_500_000,
+      checksumsUrl: "https://github.com/hiez1337/dnsplane/releases/download/v1.2.0/SHA256SUMS.txt",
     });
     const openSpy = vi.spyOn(api, "openReleaseUrl").mockResolvedValueOnce();
+    const downloadSpy = vi.spyOn(api, "downloadAppUpdate").mockResolvedValueOnce({
+      version: "1.2.0",
+      sha256: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+      stagedDir: "updates/v1.2.0/staged",
+      stagedExePath: "updates/v1.2.0/staged/dnsplane.exe",
+      zipPath: "updates/v1.2.0/dnsplane-v1.2.0-windows-x64.zip",
+    });
+    const installSpy = vi.spyOn(api, "installDownloadedUpdate").mockResolvedValueOnce();
 
     fireEvent.click(within(main).getByRole("button", { name: "Проверить обновления" }));
     await waitFor(() => {
       expect(within(main).getByText("Вышла версия: v1.2.0")).toBeTruthy();
       expect(screen.getByText("NEW")).toBeTruthy();
+      expect(within(main).getByText("Исправлено")).toBeTruthy();
+      expect(within(main).getByText("Автообновление").tagName).toBe("STRONG");
+      expect(within(main).getByText("SHA-256").tagName).toBe("CODE");
+      expect(within(main).getByText("WebView2").tagName).toBe("CODE");
     });
 
-    fireEvent.click(within(main).getByRole("button", { name: "Открыть релиз" }));
+    fireEvent.click(within(main).getByRole("button", { name: "GitHub" }));
     expect(openSpy).toHaveBeenCalledWith(
       "https://github.com/hiez1337/dnsplane/releases/tag/v1.2.0"
     );
+
+    fireEvent.click(within(main).getByRole("button", { name: "Скачать обновление" }));
+    await waitFor(() => {
+      expect(downloadSpy).toHaveBeenCalledTimes(1);
+      expect(within(main).getByRole("button", { name: "Перезапустить и обновить" })).toBeTruthy();
+    });
+
+    fireEvent.click(within(main).getByRole("button", { name: "Перезапустить и обновить" }));
+    expect(installSpy).toHaveBeenCalledTimes(1);
 
     // Direct ToastHost stack & action/dismiss verification
     cleanup();

@@ -4,7 +4,10 @@ use dnsplane_core::model::{
     AppSettings, BackupSnapshot, ResolverCatalog, ResolverCategory, SplitDnsRule, TargetMode,
     UserBundle,
 };
-use dnsplane_core::update_check::{ReleaseUpdateInfo, check_github_release};
+use dnsplane_core::update_check::{
+    ReleaseUpdateInfo, StagedUpdateInfo, UpdateProgressEvent, check_github_release,
+    download_and_stage_update,
+};
 use dnsplane_core::personal_doh::{PersonalProvider, build_personal_resolver};
 use dnsplane_core::store::ConfigStore;
 use dnsplane_probe::{
@@ -24,12 +27,13 @@ use tokio::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::State;
+use tauri::{Emitter, State};
 
 pub struct AppState {
     pub store: ConfigStore,
     pub captive_pause: Arc<Mutex<Option<CaptivePause>>>,
     pub save_rules_lock: Mutex<()>,
+    pub staged_update: Arc<Mutex<Option<StagedUpdateInfo>>>,
 }
 
 pub struct CaptivePause {
@@ -131,8 +135,14 @@ pub async fn sync_catalog(state: State<'_, AppState>) -> Result<ResolverCatalog,
 }
 
 #[tauri::command]
-pub fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> Result<AppSettings, String> {
+pub fn save_settings(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    mut settings: AppSettings,
+) -> Result<AppSettings, String> {
+    settings.settings_version = settings.settings_version.max(2);
     state.store.save_settings(&settings).map_err(|e| e.to_string())?;
+    let _ = crate::tray::sync_tray(&app, settings.close_to_tray);
     Ok(settings)
 }
 
@@ -602,6 +612,60 @@ pub async fn check_app_update() -> Result<ReleaseUpdateInfo, String> {
     check_github_release(env!("CARGO_PKG_VERSION"))
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn download_app_update(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<StagedUpdateInfo, String> {
+    let updates_root = state.store.root_dir().join("updates");
+    let app_for_progress = app.clone();
+    match download_and_stage_update(env!("CARGO_PKG_VERSION"), &updates_root, move |evt| {
+        let _ = app_for_progress.emit("update-progress", &evt);
+    })
+    .await
+    {
+        Ok(staged) => {
+            *state.staged_update.lock().await = Some(staged.clone());
+            Ok(staged)
+        }
+        Err(err) => {
+            let msg = err.to_string();
+            let _ = app.emit(
+                "update-progress",
+                UpdateProgressEvent {
+                    status: "error".to_string(),
+                    version: String::new(),
+                    downloaded_bytes: 0,
+                    total_bytes: None,
+                    percent: None,
+                    message: Some(msg.clone()),
+                },
+            );
+            Err(msg)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn install_downloaded_update(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let staged = state
+        .staged_update
+        .lock()
+        .await
+        .clone()
+        .ok_or_else(|| "No downloaded update is ready to install".to_string())?;
+    let restart_service = query_service_status().running;
+    crate::updater::launch_staged_update_installer(&staged, restart_service)
+        .map_err(|e| e.to_string())?;
+    crate::save_main_window_bounds(&app);
+    crate::tray::remove_tray(&app);
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
