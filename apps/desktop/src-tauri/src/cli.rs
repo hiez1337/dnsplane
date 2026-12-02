@@ -1,24 +1,22 @@
+use crate::privileged::{
+    available_backups, dispatch_apply, dispatch_clean_nrpt, dispatch_install_service,
+    dispatch_panic_reset, dispatch_uninstall_service, execute_browser_policy,
+    restore_available_backup,
+};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use dnsplane_core::catalog_sync::sync_catalog_from_url;
 use dnsplane_core::model::{BackupSnapshot, ResolverCategory, TargetMode};
 use dnsplane_core::store::ConfigStore;
 use dnsplane_probe::{
-    BrowserPolicyAction, ProbeGoal, apply_browser_policy, audit_installed_browsers,
-    browser_policy_requires_elevation, check_captive_portal, run_availability_matrix,
-    run_deep_probe,
+    BrowserPolicyAction, ProbeGoal, audit_installed_browsers, check_captive_portal,
+    run_availability_matrix, run_deep_probe,
 };
 use dnsplane_win::{
-    ApplyOutcome, ApplyRequest, ServiceCommand, ServiceResponse, audit_nrpt_rules,
-    clean_flagged_nrpt_rules, execute_apply_request, execute_panic_reset, execute_restore_backup,
-    execute_restore_backup_snapshot, inspect_doh_summary, inspect_network_overview,
-    install_service, is_elevated, is_service_pipe_reachable, query_service_status,
-    run_elevated_apply_plan, send_service_command, uninstall_service,
+    ApplyRequest, audit_nrpt_rules, inspect_doh_summary, inspect_network_overview,
+    query_service_status,
 };
-use serde::{Deserialize, Serialize};
-use std::fs;
 use std::path::PathBuf;
-use std::time::Duration;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -196,247 +194,6 @@ pub enum Commands {
     ExportCatalog,
 }
 
-#[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "kebab-case")]
-pub enum ElevatedPlan {
-    Apply { request: ApplyRequest },
-    PanicReset,
-    CleanNrpt,
-    RestoreBackup {
-        backup_id: String,
-        restore_nrpt: bool,
-        #[serde(default)]
-        snapshot: Option<BackupSnapshot>,
-    },
-    InstallService,
-    UninstallService,
-    SetBrowserPolicy {
-        browser_id: String,
-        action: BrowserPolicyAction,
-    },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ElevatedResult {
-    pub ok: bool,
-    pub message: String,
-    pub apply_outcome: Option<ApplyOutcome>,
-    pub nrpt_cleaned: Option<usize>,
-}
-
-pub async fn available_backups(store: &ConfigStore) -> Result<Vec<BackupSnapshot>> {
-    let mut list = store.list_backups()?;
-    let service = query_service_status();
-    if service.running || service.pipe_reachable {
-        match send_service_command(&ServiceCommand::ListBackups).await? {
-            ServiceResponse::BackupList { backups } => {
-                for mut backup in backups {
-                    backup.id = format!("service:{}", backup.id);
-                    list.push(backup);
-                }
-            }
-            ServiceResponse::Error { message }
-                if message.contains("unknown variant") && message.contains("list-backups") => {}
-            ServiceResponse::Error { message } => bail!(message),
-            response => bail!("Unexpected backup list response: {response:?}"),
-        }
-    }
-    list.sort_by_key(|b| std::cmp::Reverse(b.created_at));
-    Ok(list)
-}
-
-pub async fn restore_available_backup(
-    store: &ConfigStore,
-    backup_id: String,
-    restore_nrpt: bool,
-) -> Result<ApplyOutcome> {
-    use dnsplane_win::pipe_ipc::RestoreBackupRequest;
-
-    let service_id = backup_id.strip_prefix("service:");
-    if service_id.is_none() {
-        match store.load_backup(&backup_id) {
-            Ok(snapshot) if is_elevated() => {
-                return execute_restore_backup_snapshot(&snapshot, restore_nrpt);
-            }
-            Ok(snapshot) => {
-                let plan = ElevatedPlan::RestoreBackup {
-                    backup_id,
-                    restore_nrpt,
-                    snapshot: Some(snapshot),
-                };
-                let result: ElevatedResult = tokio::task::spawn_blocking(move || {
-                    run_elevated_apply_plan(&plan, Duration::from_secs(30))
-                })
-                .await??;
-                if !result.ok {
-                    bail!(result.message);
-                }
-                return result.apply_outcome.context("Missing restore outcome");
-            }
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
-            Err(error) => return Err(error),
-        }
-    }
-    let command = ServiceCommand::RestoreBackup(RestoreBackupRequest {
-        backup_id: service_id.unwrap_or(&backup_id).to_owned(),
-        restore_nrpt,
-    });
-    match send_service_command(&command).await? {
-        ServiceResponse::ApplyResult { outcome } => Ok(outcome),
-        ServiceResponse::Error { message } => bail!(message),
-        response => bail!("Unexpected restore response: {response:?}"),
-    }
-}
-
-pub async fn execute_browser_policy(
-    browser_id: String,
-    action: BrowserPolicyAction,
-) -> Result<String> {
-    let needs_elevation = browser_policy_requires_elevation(&browser_id, &action)?;
-    if !needs_elevation || is_elevated() {
-        return apply_browser_policy(&browser_id, &action);
-    }
-    let plan = ElevatedPlan::SetBrowserPolicy { browser_id, action };
-    let res: ElevatedResult = tokio::task::spawn_blocking(move || {
-        run_elevated_apply_plan(&plan, Duration::from_secs(30))
-    })
-    .await??;
-    if !res.ok {
-        bail!(res.message);
-    }
-    Ok(res.message)
-}
-
-pub async fn run_internal_apply(plan_path: PathBuf, result_path: PathBuf) -> Result<()> {
-    let store = ConfigStore::new(ConfigStore::default_app_dir())?;
-    let raw = fs::read_to_string(&plan_path)
-        .with_context(|| format!("failed to read plan {}", plan_path.display()))?;
-    let plan: ElevatedPlan = serde_json::from_str(&raw)?;
-
-    let res = match plan {
-        ElevatedPlan::Apply { request } => match execute_apply_request(&store, &request).await {
-            Ok(outcome) => ElevatedResult {
-                ok: outcome.success,
-                message: "Applied successfully".to_string(),
-                apply_outcome: Some(outcome),
-                nrpt_cleaned: None,
-            },
-            Err(e) => ElevatedResult {
-                ok: false,
-                message: e.to_string(),
-                apply_outcome: None,
-                nrpt_cleaned: None,
-            },
-        },
-        ElevatedPlan::PanicReset => match execute_panic_reset(&store, false) {
-            Ok(outcome) => ElevatedResult {
-                ok: outcome.success,
-                message: "Reset to DHCP completed".to_string(),
-                apply_outcome: Some(outcome),
-                nrpt_cleaned: None,
-            },
-            Err(e) => ElevatedResult {
-                ok: false,
-                message: e.to_string(),
-                apply_outcome: None,
-                nrpt_cleaned: None,
-            },
-        },
-        ElevatedPlan::CleanNrpt => match clean_flagged_nrpt_rules() {
-            Ok(removed) => ElevatedResult {
-                ok: true,
-                message: format!("Cleaned {removed} flagged NRPT rule(s)"),
-                apply_outcome: None,
-                nrpt_cleaned: Some(removed),
-            },
-            Err(e) => ElevatedResult {
-                ok: false,
-                message: e.to_string(),
-                apply_outcome: None,
-                nrpt_cleaned: None,
-            },
-        },
-        ElevatedPlan::RestoreBackup {
-            backup_id,
-            restore_nrpt,
-            snapshot,
-        } => {
-            let outcome_res = if let Some(ref snap) = snapshot {
-                execute_restore_backup_snapshot(snap, restore_nrpt)
-            } else {
-                execute_restore_backup(&store, &backup_id, restore_nrpt)
-            };
-            match outcome_res {
-                Ok(outcome) => ElevatedResult {
-                    ok: outcome.success,
-                    message: "Backup restored".to_string(),
-                    apply_outcome: Some(outcome),
-                    nrpt_cleaned: None,
-                },
-                Err(e) => ElevatedResult {
-                    ok: false,
-                    message: e.to_string(),
-                    apply_outcome: None,
-                    nrpt_cleaned: None,
-                },
-            }
-        }
-        ElevatedPlan::InstallService => match install_service() {
-            Ok(()) => ElevatedResult {
-                ok: true,
-                message: "DNSPlaneService installed and started".to_string(),
-                apply_outcome: None,
-                nrpt_cleaned: None,
-            },
-            Err(e) => ElevatedResult {
-                ok: false,
-                message: e.to_string(),
-                apply_outcome: None,
-                nrpt_cleaned: None,
-            },
-        },
-        ElevatedPlan::UninstallService => match uninstall_service() {
-            Ok(()) => ElevatedResult {
-                ok: true,
-                message: "DNSPlaneService uninstalled".to_string(),
-                apply_outcome: None,
-                nrpt_cleaned: None,
-            },
-            Err(e) => ElevatedResult {
-                ok: false,
-                message: e.to_string(),
-                apply_outcome: None,
-                nrpt_cleaned: None,
-            },
-        },
-        ElevatedPlan::SetBrowserPolicy { browser_id, action } => {
-            match apply_browser_policy(&browser_id, &action) {
-                Ok(message) => ElevatedResult {
-                    ok: true,
-                    message,
-                    apply_outcome: None,
-                    nrpt_cleaned: None,
-                },
-                Err(e) => ElevatedResult {
-                    ok: false,
-                    message: e.to_string(),
-                    apply_outcome: None,
-                    nrpt_cleaned: None,
-                },
-            }
-        }
-    };
-
-    let out_json = serde_json::to_string_pretty(&res)?;
-    fs::write(&result_path, out_json.as_bytes())?;
-    Ok(())
-}
-
 pub async fn run_cli_command(cmd: Commands) -> Result<()> {
     let store = ConfigStore::new(ConfigStore::default_app_dir())?;
     match cmd {
@@ -567,8 +324,12 @@ pub async fn run_cli_command(cmd: Commands) -> Result<()> {
                         "  {:<30} | {:<14} | DNS={:<6} | HTTPS={:<6} | HTTP={:?}",
                         d.domain,
                         format!("{:?}", d.verdict),
-                        d.dns_ms.map(|v| format!("{v:.0}ms")).unwrap_or_else(|| "-".into()),
-                        d.tls_https_ms.map(|v| format!("{v:.0}ms")).unwrap_or_else(|| "-".into()),
+                        d.dns_ms
+                            .map(|v| format!("{v:.0}ms"))
+                            .unwrap_or_else(|| "-".into()),
+                        d.tls_https_ms
+                            .map(|v| format!("{v:.0}ms"))
+                            .unwrap_or_else(|| "-".into()),
                         d.http_status
                     );
                 }
@@ -598,24 +359,7 @@ pub async fn run_cli_command(cmd: Commands) -> Result<()> {
                 override_loopback_ipv4: None,
             };
 
-            let outcome = if dry_run || is_elevated() {
-                execute_apply_request(&store, &req).await?
-            } else if is_service_pipe_reachable() {
-                match send_service_command(&ServiceCommand::ApplyOsProfile { request: req }).await? {
-                    ServiceResponse::ApplyResult { outcome } => outcome,
-                    ServiceResponse::Error { message } => bail!(message),
-                    other => bail!("unexpected service response: {other:?}"),
-                }
-            } else {
-                let res: ElevatedResult = run_elevated_apply_plan(
-                    &ElevatedPlan::Apply { request: req },
-                    Duration::from_secs(30),
-                )?;
-                if !res.ok {
-                    bail!(res.message);
-                }
-                res.apply_outcome.context("missing elevated apply outcome")?
-            };
+            let outcome = dispatch_apply(&store, req).await?;
 
             if json {
                 println!("{}", serde_json::to_string_pretty(&outcome)?);
@@ -630,22 +374,7 @@ pub async fn run_cli_command(cmd: Commands) -> Result<()> {
             }
         }
         Commands::Reset { dry_run, json } => {
-            let outcome = if dry_run || is_elevated() {
-                execute_panic_reset(&store, dry_run)?
-            } else if is_service_pipe_reachable() {
-                match send_service_command(&ServiceCommand::PanicReset).await? {
-                    ServiceResponse::ApplyResult { outcome } => outcome,
-                    ServiceResponse::Error { message } => bail!(message),
-                    other => bail!("unexpected service response: {other:?}"),
-                }
-            } else {
-                let res: ElevatedResult =
-                    run_elevated_apply_plan(&ElevatedPlan::PanicReset, Duration::from_secs(30))?;
-                if !res.ok {
-                    bail!(res.message);
-                }
-                res.apply_outcome.context("missing reset outcome")?
-            };
+            let outcome = dispatch_panic_reset(&store, dry_run).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&outcome)?);
             } else {
@@ -671,29 +400,16 @@ pub async fn run_cli_command(cmd: Commands) -> Result<()> {
             "clean" => {
                 let doh = inspect_doh_summary();
                 let overview = inspect_network_overview(&doh.registered_ipv6_ips)?;
-                store.save_backup(BackupSnapshot {
-                    id: String::new(),
-                    label: "pre-nrpt-clean".into(),
-                    created_at: chrono::Utc::now(),
-                    adapters: overview.adapters,
-                    nrpt_rules: audit_nrpt_rules().rules,
-                }).context("Could not save backup before NRPT cleanup")?;
-                let removed = if is_elevated() {
-                    clean_flagged_nrpt_rules()?
-                } else if is_service_pipe_reachable() {
-                    match send_service_command(&ServiceCommand::CleanNrpt).await? {
-                        ServiceResponse::NrptCleaned { removed } => removed,
-                        ServiceResponse::Error { message } => bail!(message),
-                        _ => 0,
-                    }
-                } else {
-                    let res: ElevatedResult =
-                        run_elevated_apply_plan(&ElevatedPlan::CleanNrpt, Duration::from_secs(30))?;
-                    if !res.ok {
-                        bail!(res.message);
-                    }
-                    res.nrpt_cleaned.unwrap_or(0)
-                };
+                store
+                    .save_backup(BackupSnapshot {
+                        id: String::new(),
+                        label: "pre-nrpt-clean".into(),
+                        created_at: chrono::Utc::now(),
+                        adapters: overview.adapters,
+                        nrpt_rules: audit_nrpt_rules().rules,
+                    })
+                    .context("Could not save backup before NRPT cleanup")?;
+                let removed = dispatch_clean_nrpt().await?;
                 if json {
                     println!("{}", serde_json::json!({ "removed": removed }));
                 } else {
@@ -714,7 +430,12 @@ pub async fn run_cli_command(cmd: Commands) -> Result<()> {
                     println!("{}", serde_json::to_string_pretty(&list)?);
                 } else {
                     for b in list {
-                        println!("{} | {} | {} adapters", b.id, b.created_at, b.adapters.len());
+                        println!(
+                            "{} | {} | {} adapters",
+                            b.id,
+                            b.created_at,
+                            b.adapters.len()
+                        );
                     }
                 }
             }
@@ -725,7 +446,9 @@ pub async fn run_cli_command(cmd: Commands) -> Result<()> {
                     println!("{}", serde_json::to_string_pretty(&outcome)?);
                 } else {
                     println!("Restored backup ({} adapter(s)).", outcome.actions.len());
-                    for warning in outcome.warnings { eprintln!("{warning}"); }
+                    for warning in outcome.warnings {
+                        eprintln!("{warning}");
+                    }
                 }
             }
             other => bail!("unknown backups action '{other}' (expected list | restore)"),
@@ -816,17 +539,7 @@ pub async fn run_cli_command(cmd: Commands) -> Result<()> {
                 }
             }
             "install" => {
-                if is_elevated() {
-                    install_service()?;
-                } else {
-                    let res: ElevatedResult = run_elevated_apply_plan(
-                        &ElevatedPlan::InstallService,
-                        Duration::from_secs(30),
-                    )?;
-                    if !res.ok {
-                        bail!(res.message);
-                    }
-                }
+                dispatch_install_service().await?;
                 if json {
                     println!("{}", serde_json::json!({ "installed": true }));
                 } else {
@@ -834,24 +547,16 @@ pub async fn run_cli_command(cmd: Commands) -> Result<()> {
                 }
             }
             "uninstall" => {
-                if is_elevated() {
-                    uninstall_service()?;
-                } else {
-                    let res: ElevatedResult = run_elevated_apply_plan(
-                        &ElevatedPlan::UninstallService,
-                        Duration::from_secs(30),
-                    )?;
-                    if !res.ok {
-                        bail!(res.message);
-                    }
-                }
+                dispatch_uninstall_service().await?;
                 if json {
                     println!("{}", serde_json::json!({ "uninstalled": true }));
                 } else {
                     println!("DNSPlaneService uninstalled.");
                 }
             }
-            other => bail!("unknown service action '{other}' (expected status | install | uninstall)"),
+            other => {
+                bail!("unknown service action '{other}' (expected status | install | uninstall)")
+            }
         },
         Commands::UpdateCatalog { url, json } => {
             let settings = store.load_settings();

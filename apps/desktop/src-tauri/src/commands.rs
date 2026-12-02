@@ -1,15 +1,19 @@
-use crate::cli::{ElevatedPlan, ElevatedResult, execute_browser_policy};
+use crate::privileged::{
+    available_backups, dispatch_apply, dispatch_clean_nrpt, dispatch_install_service,
+    dispatch_panic_reset, dispatch_uninstall_service, execute_browser_policy,
+    restore_available_backup,
+};
 use dnsplane_core::catalog_sync::sync_catalog_from_url;
 use dnsplane_core::model::{
-    AppSettings, BackupSnapshot, ResolverCatalog, ResolverCategory, SplitDnsRule, TargetMode,
-    UserBundle,
+    AppSettings, BackupSnapshot, Language, ResolverCatalog, ResolverCategory, SplitDnsRule,
+    TargetMode, UserBundle,
 };
+use dnsplane_core::personal_doh::{PersonalProvider, build_personal_resolver};
+use dnsplane_core::store::ConfigStore;
 use dnsplane_core::update_check::{
     ReleaseUpdateInfo, StagedUpdateInfo, UpdateProgressEvent, check_github_release,
     download_and_stage_update,
 };
-use dnsplane_core::personal_doh::{PersonalProvider, build_personal_resolver};
-use dnsplane_core::store::ConfigStore;
 use dnsplane_probe::{
     AvailabilityMatrix, BrowserDnsFinding, BrowserPolicyAction, CaptivePortalStatus,
     DeepProbeReport, ProbeGoal, audit_installed_browsers, check_captive_portal,
@@ -18,21 +22,21 @@ use dnsplane_probe::{
 use dnsplane_proxy::{ProxyStats, QueryEvent};
 use dnsplane_win::{
     ApplyOutcome, ApplyRequest, DohStatusSummary, NetworkOverview, NrptAuditReport, ServiceCommand,
-    ServiceInstallStatus, ServiceResponse, audit_nrpt_rules, clean_flagged_nrpt_rules,
-    execute_apply_request, execute_panic_reset, inspect_doh_summary, inspect_network_overview,
-    install_service, is_elevated, is_service_pipe_reachable, open_https_url_in_browser,
-    query_service_status, run_elevated_apply_plan, send_service_command, uninstall_service,
+    ServiceInstallStatus, ServiceResponse, audit_nrpt_rules, inspect_doh_summary,
+    inspect_network_overview, is_service_pipe_reachable, open_https_url_in_browser,
+    query_service_status, send_service_command,
 };
-use tokio::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{Emitter, State};
+use tokio::sync::Mutex;
 
 pub struct AppState {
     pub store: ConfigStore,
     pub captive_pause: Arc<Mutex<Option<CaptivePause>>>,
+    pub captive_op_lock: Mutex<()>,
     pub save_rules_lock: Mutex<()>,
     pub staged_update: Arc<Mutex<Option<StagedUpdateInfo>>>,
     pub tray_visible: Arc<AtomicBool>,
@@ -41,11 +45,12 @@ pub struct AppState {
 pub struct CaptivePause {
     backup_id: String,
     resolver_id: Option<String>,
+    restart_proxy: bool,
 }
 
 impl CaptivePause {
     async fn resume(&self, store: &ConfigStore) -> Result<ApplyOutcome, String> {
-        let outcome = crate::cli::restore_available_backup(store, self.backup_id.clone(), false)
+        let mut outcome = restore_available_backup(store, self.backup_id.clone(), false)
             .await
             .map_err(|e| e.to_string())?;
         if !outcome.success {
@@ -54,15 +59,60 @@ impl CaptivePause {
         let mut settings = store.load_settings();
         settings.active_resolver_id = self.resolver_id.clone();
         store.save_settings(&settings).map_err(|e| e.to_string())?;
+
+        if self.restart_proxy && is_service_pipe_reachable() {
+            let cat = store.effective_catalog();
+            let rules = store.load_rules();
+            let restart_res = send_service_command(&ServiceCommand::StartSplitProxy {
+                resolvers: cat.resolvers,
+                rules,
+                default_upstream_id: settings.default_split_upstream_id,
+                fallback_upstream_ids: settings.fallback_split_upstream_ids,
+                bypass_lan: settings.bypass_lan_domains,
+                target_mode: settings.target_mode,
+            })
+            .await;
+            match restart_res {
+                Ok(ServiceResponse::ProxyStatus { stats: Some(_) }) => {}
+                Ok(ServiceResponse::Error { message }) => {
+                    outcome.warnings.push(format!(
+                        "Restored DNS, but could not restart Split-DNS proxy: {message}"
+                    ));
+                }
+                Ok(other) => {
+                    outcome.warnings.push(format!(
+                        "Restored DNS, but got unexpected Split-DNS restart reply: {other:?}"
+                    ));
+                }
+                Err(e) => {
+                    outcome.warnings.push(format!(
+                        "Restored DNS, but could not restart Split-DNS proxy: {e}"
+                    ));
+                }
+            }
+        }
         Ok(outcome)
     }
 }
 
-async fn run_elevated_plan_async(plan: ElevatedPlan) -> Result<ElevatedResult, String> {
-    tokio::task::spawn_blocking(move || run_elevated_apply_plan(&plan, Duration::from_secs(30)))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
+async fn sync_tray_async(
+    app: &tauri::AppHandle,
+    tray_visible: &AtomicBool,
+    enabled: bool,
+    lang: Language,
+) {
+    let app_for_main = app.clone();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    if app
+        .run_on_main_thread(move || {
+            let visible = crate::tray::sync_tray(&app_for_main, enabled, lang).unwrap_or(false);
+            let _ = tx.send(visible);
+        })
+        .is_ok()
+        && let Ok(visible) = rx.await
+    {
+        tray_visible.store(visible, Ordering::SeqCst);
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -143,22 +193,18 @@ pub async fn save_settings(
     mut settings: AppSettings,
 ) -> Result<AppSettings, String> {
     settings.settings_version = settings.settings_version.max(2);
-    state.store.save_settings(&settings).map_err(|e| e.to_string())?;
+    state
+        .store
+        .save_settings(&settings)
+        .map_err(|e| e.to_string())?;
 
-    let app_for_main = app.clone();
-    let enabled = settings.close_to_tray;
-    let lang = settings.language;
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    if app
-        .run_on_main_thread(move || {
-            let visible = crate::tray::sync_tray(&app_for_main, enabled, lang).unwrap_or(false);
-            let _ = tx.send(visible);
-        })
-        .is_ok()
-        && let Ok(visible) = rx.await
-    {
-        state.tray_visible.store(visible, Ordering::SeqCst);
-    }
+    sync_tray_async(
+        &app,
+        &state.tray_visible,
+        settings.close_to_tray,
+        settings.language,
+    )
+    .await;
 
     Ok(settings)
 }
@@ -248,13 +294,7 @@ pub async fn run_availability_check(
     let vpn_active = inspect_network_overview(&doh.registered_ipv6_ips)
         .map(|n| n.vpn.active)
         .unwrap_or(false);
-    Ok(run_availability_matrix(
-        &cat.resolvers,
-        vpn_active,
-        goal,
-        timeout_secs.unwrap_or(3),
-    )
-    .await)
+    Ok(run_availability_matrix(&cat.resolvers, vpn_active, goal, timeout_secs.unwrap_or(3)).await)
 }
 
 #[tauri::command]
@@ -348,27 +388,9 @@ pub async fn apply_resolver(
         override_loopback_ipv4: None,
     };
 
-    let outcome = if dry_run || is_elevated() {
-        execute_apply_request(&state.store, &req)
-            .await
-            .map_err(|e| e.to_string())?
-    } else if is_service_pipe_reachable() {
-        match send_service_command(&ServiceCommand::ApplyOsProfile { request: req })
-            .await
-            .map_err(|e| e.to_string())?
-        {
-            ServiceResponse::ApplyResult { outcome } => outcome,
-            ServiceResponse::Error { message } => return Err(message),
-            other => return Err(format!("Unexpected service reply: {other:?}")),
-        }
-    } else {
-        let res = run_elevated_plan_async(ElevatedPlan::Apply { request: req }).await?;
-        if !res.ok {
-            return Err(res.message);
-        }
-        res.apply_outcome
-            .ok_or_else(|| "Missing apply outcome".to_string())?
-    };
+    let outcome = dispatch_apply(&state.store, req)
+        .await
+        .map_err(|e| e.to_string())?;
 
     if !dry_run && outcome.success {
         settings.active_resolver_id = Some(prof.id);
@@ -379,29 +401,13 @@ pub async fn apply_resolver(
 }
 
 #[tauri::command]
-pub async fn panic_reset(state: State<'_, AppState>, dry_run: bool) -> Result<ApplyOutcome, String> {
-    let outcome = if dry_run || is_elevated() {
-        execute_panic_reset(&state.store, dry_run).map_err(|e| e.to_string())?
-    } else if is_service_pipe_reachable() {
-        match send_service_command(&ServiceCommand::PanicReset)
-            .await
-            .map_err(|e| e.to_string())?
-        {
-            ServiceResponse::ApplyResult { mut outcome } => {
-                outcome.backup_id = outcome.backup_id.map(|id| format!("service:{id}"));
-                outcome
-            }
-            ServiceResponse::Error { message } => return Err(message),
-            other => return Err(format!("Unexpected service reply: {other:?}")),
-        }
-    } else {
-        let res = run_elevated_plan_async(ElevatedPlan::PanicReset).await?;
-        if !res.ok {
-            return Err(res.message);
-        }
-        res.apply_outcome
-            .ok_or_else(|| "Missing reset outcome".to_string())?
-    };
+pub async fn panic_reset(
+    state: State<'_, AppState>,
+    dry_run: bool,
+) -> Result<ApplyOutcome, String> {
+    let outcome = dispatch_panic_reset(&state.store, dry_run)
+        .await
+        .map_err(|e| e.to_string())?;
 
     if !dry_run && outcome.success {
         let mut settings = state.store.load_settings();
@@ -413,33 +419,65 @@ pub async fn panic_reset(state: State<'_, AppState>, dry_run: bool) -> Result<Ap
 
 #[tauri::command]
 pub async fn pause_for_captive_portal(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     minutes: u64,
 ) -> Result<ApplyOutcome, String> {
-    let mut slot = state.captive_pause.lock().await;
-    if slot.is_some() {
+    let _op = state.captive_op_lock.lock().await;
+    if state.captive_pause.lock().await.is_some() {
         return Err("Already paused".into());
     }
+
+    let mut proxy_was_running = false;
+    if is_service_pipe_reachable() {
+        if let Ok(ServiceResponse::ProxyStatus { stats: Some(st) }) =
+            send_service_command(&ServiceCommand::GetProxyStatus).await
+            && st.running
+        {
+            proxy_was_running = true;
+        }
+        if proxy_was_running {
+            // Stop the Split-DNS proxy cleanly first (restoring pre-split-proxy) so
+            // pre-panic-reset never snapshots dead 127.0.0.53.
+            match send_service_command(&ServiceCommand::StopSplitProxy)
+                .await
+                .map_err(|e| e.to_string())?
+            {
+                ServiceResponse::ProxyStatus { .. } | ServiceResponse::Ok { .. } => {}
+                ServiceResponse::Error { message } => return Err(message),
+                other => return Err(format!("Unexpected service reply: {other:?}")),
+            }
+        }
+    }
+
     let resolver_id = state.store.load_settings().active_resolver_id;
     let outcome = panic_reset(state.clone(), false).await?;
     let backup_id = outcome
         .backup_id
         .clone()
         .ok_or("No backup for captive pause")?;
-    *slot = Some(CaptivePause {
+    *state.captive_pause.lock().await = Some(CaptivePause {
         backup_id: backup_id.clone(),
         resolver_id,
+        restart_proxy: proxy_was_running,
     });
+
+    let app_handle = app.clone();
     let store = state.store.clone();
     let pause = Arc::clone(&state.captive_pause);
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(minutes.clamp(1, 30) * 60)).await;
-        let mut slot = pause.lock().await;
-        if let Some(saved) = slot.as_ref()
-            && saved.backup_id == backup_id
-            && saved.resume(&store).await.is_ok()
-        {
-            *slot = None;
+        let saved = {
+            let mut slot = pause.lock().await;
+            if slot.as_ref().is_some_and(|s| s.backup_id == backup_id) {
+                slot.take()
+            } else {
+                None
+            }
+        };
+        if let Some(saved) = saved {
+            let _ = saved.resume(&store).await;
+            let _ = app_handle.emit("status-changed", ());
         }
     });
     Ok(outcome)
@@ -447,11 +485,20 @@ pub async fn pause_for_captive_portal(
 
 #[tauri::command]
 pub async fn resume_from_captive_pause(state: State<'_, AppState>) -> Result<ApplyOutcome, String> {
-    let mut slot = state.captive_pause.lock().await;
-    let pause = slot.as_ref().ok_or("Not currently paused")?;
-    let outcome = pause.resume(&state.store).await?;
-    *slot = None;
-    Ok(outcome)
+    let _op = state.captive_op_lock.lock().await;
+    let pause = state
+        .captive_pause
+        .lock()
+        .await
+        .take()
+        .ok_or("Not currently paused")?;
+    match pause.resume(&state.store).await {
+        Ok(outcome) => Ok(outcome),
+        Err(err) => {
+            *state.captive_pause.lock().await = Some(pause);
+            Err(err)
+        }
+    }
 }
 
 #[tauri::command]
@@ -471,6 +518,7 @@ pub async fn start_split_dns_proxy(state: State<'_, AppState>) -> Result<ProxySt
         default_upstream_id: settings.default_split_upstream_id,
         fallback_upstream_ids: settings.fallback_split_upstream_ids,
         bypass_lan: settings.bypass_lan_domains,
+        target_mode: settings.target_mode,
     })
     .await
     .map_err(|e| e.to_string())?
@@ -524,8 +572,14 @@ pub async fn set_query_log_paused(paused: bool) -> Result<(), String> {
     if !is_service_pipe_reachable() {
         return Ok(());
     }
-    let _ = send_service_command(&ServiceCommand::SetQueryLogPaused { paused }).await;
-    Ok(())
+    match send_service_command(&ServiceCommand::SetQueryLogPaused { paused })
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        ServiceResponse::Ok { .. } => Ok(()),
+        ServiceResponse::Error { message } => Err(message),
+        other => Err(format!("Unexpected service reply: {other:?}")),
+    }
 }
 
 #[tauri::command]
@@ -533,8 +587,14 @@ pub async fn clear_query_log() -> Result<(), String> {
     if !is_service_pipe_reachable() {
         return Ok(());
     }
-    let _ = send_service_command(&ServiceCommand::ClearQueryLog).await;
-    Ok(())
+    match send_service_command(&ServiceCommand::ClearQueryLog)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        ServiceResponse::Ok { .. } => Ok(()),
+        ServiceResponse::Error { message } => Err(message),
+        other => Err(format!("Unexpected service reply: {other:?}")),
+    }
 }
 
 #[tauri::command]
@@ -542,37 +602,23 @@ pub async fn clean_nrpt(state: State<'_, AppState>) -> Result<usize, String> {
     let doh = inspect_doh_summary();
     let overview = inspect_network_overview(&doh.registered_ipv6_ips).map_err(|e| e.to_string())?;
     let audit = audit_nrpt_rules();
-    state.store.save_backup(BackupSnapshot {
-        id: String::new(),
-        label: "pre-nrpt-clean".to_string(),
-        created_at: chrono::Utc::now(),
-        adapters: overview.adapters,
-        nrpt_rules: audit.rules,
-    }).map_err(|e| format!("Could not save backup before NRPT cleanup: {e}"))?;
+    state
+        .store
+        .save_backup(BackupSnapshot {
+            id: String::new(),
+            label: "pre-nrpt-clean".to_string(),
+            created_at: chrono::Utc::now(),
+            adapters: overview.adapters,
+            nrpt_rules: audit.rules,
+        })
+        .map_err(|e| format!("Could not save backup before NRPT cleanup: {e}"))?;
 
-    if is_elevated() {
-        clean_flagged_nrpt_rules().map_err(|e| e.to_string())
-    } else if is_service_pipe_reachable() {
-        match send_service_command(&ServiceCommand::CleanNrpt)
-            .await
-            .map_err(|e| e.to_string())?
-        {
-            ServiceResponse::NrptCleaned { removed } => Ok(removed),
-            ServiceResponse::Error { message } => Err(message),
-            _ => Ok(0),
-        }
-    } else {
-        let res = run_elevated_plan_async(ElevatedPlan::CleanNrpt).await?;
-        if !res.ok {
-            return Err(res.message);
-        }
-        Ok(res.nrpt_cleaned.unwrap_or(0))
-    }
+    dispatch_clean_nrpt().await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn list_backups(state: State<'_, AppState>) -> Result<Vec<BackupSnapshot>, String> {
-    crate::cli::available_backups(&state.store)
+    available_backups(&state.store)
         .await
         .map_err(|e| e.to_string())
 }
@@ -583,34 +629,24 @@ pub async fn restore_backup(
     backup_id: String,
     restore_nrpt: bool,
 ) -> Result<ApplyOutcome, String> {
-    crate::cli::restore_available_backup(&state.store, backup_id, restore_nrpt)
+    restore_available_backup(&state.store, backup_id, restore_nrpt)
         .await
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn install_background_service() -> Result<ServiceInstallStatus, String> {
-    if is_elevated() {
-        install_service().map_err(|e| e.to_string())?;
-    } else {
-        let res = run_elevated_plan_async(ElevatedPlan::InstallService).await?;
-        if !res.ok {
-            return Err(res.message);
-        }
-    }
+    dispatch_install_service()
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(query_service_status())
 }
 
 #[tauri::command]
 pub async fn uninstall_background_service() -> Result<ServiceInstallStatus, String> {
-    if is_elevated() {
-        uninstall_service().map_err(|e| e.to_string())?;
-    } else {
-        let res = run_elevated_plan_async(ElevatedPlan::UninstallService).await?;
-        if !res.ok {
-            return Err(res.message);
-        }
-    }
+    dispatch_uninstall_service()
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(query_service_status())
 }
 
@@ -620,8 +656,34 @@ pub fn export_user_config(state: State<'_, AppState>) -> UserBundle {
 }
 
 #[tauri::command]
-pub fn import_user_config(state: State<'_, AppState>, bundle: UserBundle) -> Result<(), String> {
-    state.store.import_bundle(&bundle).map_err(|e| e.to_string())
+pub async fn import_user_config(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    bundle: UserBundle,
+) -> Result<(), String> {
+    state
+        .store
+        .import_bundle(&bundle)
+        .map_err(|e| e.to_string())?;
+    sync_tray_async(
+        &app,
+        &state.tray_visible,
+        bundle.settings.close_to_tray,
+        bundle.settings.language,
+    )
+    .await;
+    if is_service_pipe_reachable() {
+        let cat = state.store.effective_catalog();
+        let _ = send_service_command(&ServiceCommand::ReloadSplitRules {
+            resolvers: cat.resolvers,
+            rules: bundle.split_rules,
+            default_upstream_id: bundle.settings.default_split_upstream_id,
+            fallback_upstream_ids: bundle.settings.fallback_split_upstream_ids,
+            bypass_lan: bundle.settings.bypass_lan_domains,
+        })
+        .await;
+    }
+    Ok(())
 }
 
 #[tauri::command]

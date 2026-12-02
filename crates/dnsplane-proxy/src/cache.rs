@@ -67,16 +67,8 @@ impl DnsCache {
         );
     }
 
-    pub fn clear(&self) {
-        self.entries.write().clear();
-    }
-
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.entries.read().len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.read().is_empty()
     }
 }
 

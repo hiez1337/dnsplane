@@ -78,7 +78,14 @@ pub fn builtin_catalog() -> ResolverCatalog {
             "Широкий AI Smart-DNS (Antigravity, Gemini, AI Studio, ChatGPT) с динамическим пулом IPv4",
             Some(SNI_NOTE_EN),
             Some(SNI_NOTE_RU),
-            &["ai", "antigravity", "gemini", "chatgpt", "rf-direct", "sni-proxy"],
+            &[
+                "ai",
+                "antigravity",
+                "gemini",
+                "chatgpt",
+                "rf-direct",
+                "sni-proxy",
+            ],
         ),
         profile(
             "magicdns",
@@ -97,7 +104,14 @@ pub fn builtin_catalog() -> ResolverCatalog {
             "RF Smart-DNS шлюз для Gemini, ChatGPT, Claude и зарубежных AI-сервисов без VPN",
             Some(SNI_NOTE_EN),
             Some(SNI_NOTE_RU),
-            &["ai", "gemini", "chatgpt", "claude", "rf-direct", "sni-proxy"],
+            &[
+                "ai",
+                "gemini",
+                "chatgpt",
+                "claude",
+                "rf-direct",
+                "sni-proxy",
+            ],
         ),
         profile(
             "malw",
@@ -116,7 +130,15 @@ pub fn builtin_catalog() -> ResolverCatalog {
             "Публичный Smart-DNS для Antigravity, Gemini, ChatGPT и Copilot (требует HTTP/2)",
             Some(SNI_NOTE_EN),
             Some(SNI_NOTE_RU),
-            &["ai", "antigravity", "gemini", "chatgpt", "copilot", "h2", "sni-proxy"],
+            &[
+                "ai",
+                "antigravity",
+                "gemini",
+                "chatgpt",
+                "copilot",
+                "h2",
+                "sni-proxy",
+            ],
         ),
         profile(
             "comss",
@@ -135,7 +157,14 @@ pub fn builtin_catalog() -> ResolverCatalog {
             "Популярный RF Smart-DNS + блокировка рекламы (Gemini, AI Studio, ChatGPT), динамические IP",
             Some(SNI_NOTE_EN),
             Some(SNI_NOTE_RU),
-            &["ai", "gemini", "chatgpt", "adblock", "rf-direct", "sni-proxy"],
+            &[
+                "ai",
+                "gemini",
+                "chatgpt",
+                "adblock",
+                "rf-direct",
+                "sni-proxy",
+            ],
         ),
         profile(
             "dns-ai",
@@ -156,7 +185,6 @@ pub fn builtin_catalog() -> ResolverCatalog {
             Some(SNI_NOTE_RU),
             &["ai", "cloudcode", "gemini", "h2", "sni-proxy"],
         ),
-
         // ======================== 2. SPEED & GLOBAL CLEAN ========================
         profile(
             "cloudflare",
@@ -253,7 +281,6 @@ pub fn builtin_catalog() -> ResolverCatalog {
             None,
             &["speed", "ipv6", "asia"],
         ),
-
         // ======================== 3. PRIVACY & UNFILTERED ========================
         profile(
             "quad9",
@@ -430,7 +457,6 @@ pub fn builtin_catalog() -> ResolverCatalog {
             None,
             &["privacy", "ipv6", "eu", "h2"],
         ),
-
         // ======================== 4. ADBLOCK & SECURITY ========================
         profile(
             "adguard-default",
@@ -609,7 +635,12 @@ pub fn builtin_catalog() -> ResolverCatalog {
             "DNSForge",
             "dnsforge",
             ResolverCategory::Adblock,
-            &["49.12.67.122", "91.99.154.175", "176.9.93.198", "176.9.1.117"],
+            &[
+                "49.12.67.122",
+                "91.99.154.175",
+                "176.9.93.198",
+                "176.9.1.117",
+            ],
             &[
                 "2a01:4f8:c013:29d::122",
                 "2a01:4f8:c010:8c35::175",
@@ -627,7 +658,6 @@ pub fn builtin_catalog() -> ResolverCatalog {
             None,
             &["adblock", "privacy", "ipv6", "eu"],
         ),
-
         // ======================== 5. FAMILY SAFE ========================
         profile(
             "cloudflare-family",
@@ -705,7 +735,6 @@ pub fn builtin_catalog() -> ResolverCatalog {
             None,
             &["family", "domestic", "ipv6", "h2"],
         ),
-
         // ======================== 6. DOMESTIC / REGIONAL CLEAN ========================
         profile(
             "yandex-basic",
@@ -757,23 +786,108 @@ pub fn builtin_catalog() -> ResolverCatalog {
 
 pub fn excluded_sinkhole_ips() -> Vec<ExcludedIpEntry> {
     let entries = [
-        ("127.0.0.53", "Dead local stub", "Stale systemd/unlocker loopback forwarder causing 200-990ms delays", "Мёртвый локальный форвардер, вызывающий таймауты 200-990 мс"),
-        ("111.88.96.54", "Xbox DNS", "Actively sinkholes Google AI / Gemini domains to 0.0.0.0", "Возвращает 0.0.0.0 (блокировка) для Google AI / Gemini"),
-        ("111.88.96.55", "Xbox DNS", "Actively sinkholes Google AI / Gemini domains to 0.0.0.0", "Возвращает 0.0.0.0 (блокировка) для Google AI / Gemini"),
-        ("111.88.96.56", "Xbox DNS", "Actively sinkholes Google AI / Gemini domains to 0.0.0.0", "Возвращает 0.0.0.0 (блокировка) для Google AI / Gemini"),
-        ("111.88.96.57", "Xbox DNS", "Actively sinkholes Google AI / Gemini domains to 0.0.0.0", "Возвращает 0.0.0.0 (блокировка) для Google AI / Gemini"),
-        ("92.38.153.185", "Legacy Comss", "Retired IP with expired TLS certificate", "Устаревший IP с просроченным TLS-сертификатом"),
-        ("91.230.211.67", "Legacy Comss", "Retired IP with mismatched TLS certificate", "Устаревший IP с чужим TLS-сертификатом"),
-        ("83.220.169.155", "Legacy Comss", "Retired IP with self-signed TLS certificate", "Устаревший IP с самоподписанным сертификатом"),
-        ("92.223.109.31", "Legacy Comss", "Retired unreachable IP", "Устаревший недоступный IP"),
-        ("212.109.195.93", "Legacy Comss", "Retired unreachable IP", "Устаревший недоступный IP"),
-        ("109.73.193.146", "Legacy Comss", "Retired unreachable IP", "Устаревший недоступный IP"),
-        ("93.115.24.204", "Legacy Comss", "Retired unreachable IP", "Устаревший недоступный IP"),
-        ("45.155.204.190", "Legacy NRPT", "Dead legacy NRPT override address", "Нерабочий устаревший адрес из старых NRPT-правил"),
-        ("135.106.217.200", "AstraCAT", "Unreachable / TLS EOF", "Не отвечает / разрыв TLS"),
-        ("144.31.151.64", "AstraCAT", "Unreachable / TLS EOF", "Не отвечает / разрыв TLS"),
-        ("159.194.200.33", "GeoHide Relay", "SNI proxy target IP only, not a DNS resolver", "Целевой IP SNI-релея, не является DNS-сервером"),
-        ("0.0.0.0", "Sinkhole", "Null-route sinkhole answer", "Нулевой адрес блокировки (sinkhole)"),
+        (
+            "127.0.0.53",
+            "Dead local stub",
+            "Stale systemd/unlocker loopback forwarder causing 200-990ms delays",
+            "Мёртвый локальный форвардер, вызывающий таймауты 200-990 мс",
+        ),
+        (
+            "111.88.96.54",
+            "Xbox DNS",
+            "Actively sinkholes Google AI / Gemini domains to 0.0.0.0",
+            "Возвращает 0.0.0.0 (блокировка) для Google AI / Gemini",
+        ),
+        (
+            "111.88.96.55",
+            "Xbox DNS",
+            "Actively sinkholes Google AI / Gemini domains to 0.0.0.0",
+            "Возвращает 0.0.0.0 (блокировка) для Google AI / Gemini",
+        ),
+        (
+            "111.88.96.56",
+            "Xbox DNS",
+            "Actively sinkholes Google AI / Gemini domains to 0.0.0.0",
+            "Возвращает 0.0.0.0 (блокировка) для Google AI / Gemini",
+        ),
+        (
+            "111.88.96.57",
+            "Xbox DNS",
+            "Actively sinkholes Google AI / Gemini domains to 0.0.0.0",
+            "Возвращает 0.0.0.0 (блокировка) для Google AI / Gemini",
+        ),
+        (
+            "92.38.153.185",
+            "Legacy Comss",
+            "Retired IP with expired TLS certificate",
+            "Устаревший IP с просроченным TLS-сертификатом",
+        ),
+        (
+            "91.230.211.67",
+            "Legacy Comss",
+            "Retired IP with mismatched TLS certificate",
+            "Устаревший IP с чужим TLS-сертификатом",
+        ),
+        (
+            "83.220.169.155",
+            "Legacy Comss",
+            "Retired IP with self-signed TLS certificate",
+            "Устаревший IP с самоподписанным сертификатом",
+        ),
+        (
+            "92.223.109.31",
+            "Legacy Comss",
+            "Retired unreachable IP",
+            "Устаревший недоступный IP",
+        ),
+        (
+            "212.109.195.93",
+            "Legacy Comss",
+            "Retired unreachable IP",
+            "Устаревший недоступный IP",
+        ),
+        (
+            "109.73.193.146",
+            "Legacy Comss",
+            "Retired unreachable IP",
+            "Устаревший недоступный IP",
+        ),
+        (
+            "93.115.24.204",
+            "Legacy Comss",
+            "Retired unreachable IP",
+            "Устаревший недоступный IP",
+        ),
+        (
+            "45.155.204.190",
+            "Legacy NRPT",
+            "Dead legacy NRPT override address",
+            "Нерабочий устаревший адрес из старых NRPT-правил",
+        ),
+        (
+            "135.106.217.200",
+            "AstraCAT",
+            "Unreachable / TLS EOF",
+            "Не отвечает / разрыв TLS",
+        ),
+        (
+            "144.31.151.64",
+            "AstraCAT",
+            "Unreachable / TLS EOF",
+            "Не отвечает / разрыв TLS",
+        ),
+        (
+            "159.194.200.33",
+            "GeoHide Relay",
+            "SNI proxy target IP only, not a DNS resolver",
+            "Целевой IP SNI-релея, не является DNS-сервером",
+        ),
+        (
+            "0.0.0.0",
+            "Sinkhole",
+            "Null-route sinkhole answer",
+            "Нулевой адрес блокировки (sinkhole)",
+        ),
     ];
     entries
         .into_iter()
@@ -829,7 +943,11 @@ pub fn builtin_rule_packs() -> Vec<SplitDnsRule> {
                 "perplexity.ai".to_string(),
             ],
             primary_resolver_id: "magicdns".to_string(),
-            fallback_resolver_ids: vec!["geohide".to_string(), "malw".to_string(), "comss".to_string()],
+            fallback_resolver_ids: vec![
+                "geohide".to_string(),
+                "malw".to_string(),
+                "comss".to_string(),
+            ],
             block_aaaa: true,
             strip_https_svcb: true,
             builtin: true,
@@ -877,14 +995,26 @@ mod tests {
     #[test]
     fn catalog_has_at_least_30_unique_resolvers_and_zero_excluded_ip_collisions() {
         let cat = builtin_catalog();
-        assert!(cat.resolvers.len() >= 34, "expected >= 34 resolvers, got {}", cat.resolvers.len());
+        assert!(
+            cat.resolvers.len() >= 34,
+            "expected >= 34 resolvers, got {}",
+            cat.resolvers.len()
+        );
 
         let excluded: HashSet<&str> = cat.excluded_ips.iter().map(|e| e.ip.as_str()).collect();
         let mut seen_ids = HashSet::new();
         for r in &cat.resolvers {
-            assert!(seen_ids.insert(r.id.as_str()), "duplicate resolver id: {}", r.id);
+            assert!(
+                seen_ids.insert(r.id.as_str()),
+                "duplicate resolver id: {}",
+                r.id
+            );
             assert!(!r.icon_id.is_empty(), "empty icon_id for {}", r.id);
-            assert!(r.doh_url.starts_with("https://"), "invalid doh_url for {}", r.id);
+            assert!(
+                r.doh_url.starts_with("https://"),
+                "invalid doh_url for {}",
+                r.id
+            );
             let mut seen_v4 = HashSet::new();
             for ip in &r.ipv4 {
                 let parsed: std::net::Ipv4Addr = ip
@@ -952,9 +1082,18 @@ mod tests {
         let cat = builtin_catalog();
         let ids: HashSet<&str> = cat.resolvers.iter().map(|r| r.id.as_str()).collect();
         for pack in builtin_rule_packs() {
-            assert!(ids.contains(pack.primary_resolver_id.as_str()), "bad primary in {}", pack.id);
+            assert!(
+                ids.contains(pack.primary_resolver_id.as_str()),
+                "bad primary in {}",
+                pack.id
+            );
             for fb in &pack.fallback_resolver_ids {
-                assert!(ids.contains(fb.as_str()), "bad fallback {} in {}", fb, pack.id);
+                assert!(
+                    ids.contains(fb.as_str()),
+                    "bad fallback {} in {}",
+                    fb,
+                    pack.id
+                );
             }
         }
     }

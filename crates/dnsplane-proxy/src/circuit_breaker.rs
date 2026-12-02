@@ -48,10 +48,12 @@ impl UpstreamCircuitBreaker {
 
     pub fn record_failure(&self, resolver_id: &str) {
         let mut guard = self.states.lock();
-        let st = guard.entry(resolver_id.to_string()).or_insert(UpstreamState {
-            consecutive_failures: 0,
-            open_until: None,
-        });
+        let st = guard
+            .entry(resolver_id.to_string())
+            .or_insert(UpstreamState {
+                consecutive_failures: 0,
+                open_until: None,
+            });
         st.consecutive_failures += 1;
         if st.consecutive_failures >= self.threshold {
             st.open_until = Some(Instant::now() + self.cooldown);

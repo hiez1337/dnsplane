@@ -2,7 +2,6 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use thiserror::Error;
 
 pub const QTYPE_A: u16 = 1;
-pub const QTYPE_CNAME: u16 = 5;
 pub const QTYPE_AAAA: u16 = 28;
 pub const QTYPE_SVCB: u16 = 64;
 pub const QTYPE_HTTPS: u16 = 65;
@@ -10,7 +9,6 @@ pub const QCLASS_IN: u16 = 1;
 
 pub const RCODE_NOERROR: u8 = 0;
 pub const RCODE_SERVFAIL: u8 = 2;
-pub const RCODE_NXDOMAIN: u8 = 3;
 
 #[derive(Debug, Error)]
 pub enum WireError {
@@ -27,7 +25,6 @@ pub struct DnsQuestion {
     pub txid: u16,
     pub qname: String,
     pub qtype: u16,
-    pub qclass: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,7 +33,6 @@ pub struct ParsedDnsResponse {
     pub rcode: u8,
     pub a_records: Vec<Ipv4Addr>,
     pub aaaa_records: Vec<Ipv6Addr>,
-    pub cname_records: Vec<String>,
     pub min_ttl: u32,
 }
 
@@ -81,12 +77,10 @@ pub fn parse_question(pkt: &[u8]) -> Result<DnsQuestion, WireError> {
         return Err(WireError::TooShort(pkt.len()));
     }
     let qtype = u16::from_be_bytes([pkt[next], pkt[next + 1]]);
-    let qclass = u16::from_be_bytes([pkt[next + 2], pkt[next + 3]]);
     Ok(DnsQuestion {
         txid,
         qname: qname.to_ascii_lowercase(),
         qtype,
-        qclass,
     })
 }
 
@@ -110,7 +104,6 @@ pub fn parse_response(pkt: &[u8]) -> Result<ParsedDnsResponse, WireError> {
 
     let mut a_records = Vec::new();
     let mut aaaa_records = Vec::new();
-    let mut cname_records = Vec::new();
     let mut min_ttl = u32::MAX;
 
     for _ in 0..ancount {
@@ -141,11 +134,6 @@ pub fn parse_response(pkt: &[u8]) -> Result<ParsedDnsResponse, WireError> {
                 octets.copy_from_slice(&pkt[rdata_start..rdata_end]);
                 aaaa_records.push(Ipv6Addr::from(octets));
             }
-            QTYPE_CNAME => {
-                if let Ok((cname, _)) = read_name(pkt, rdata_start) {
-                    cname_records.push(cname);
-                }
-            }
             _ => {}
         }
         idx = rdata_end;
@@ -156,7 +144,6 @@ pub fn parse_response(pkt: &[u8]) -> Result<ParsedDnsResponse, WireError> {
         rcode,
         a_records,
         aaaa_records,
-        cname_records,
         min_ttl: if min_ttl == u32::MAX { 60 } else { min_ttl },
     })
 }
@@ -273,8 +260,8 @@ mod tests {
         pkt.extend_from_slice(&[0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 120, 0, 4, 93, 184, 216, 34]);
         // Answer 2: pointer to offset 12, type AAAA, class IN, ttl 60, ::1
         pkt.extend_from_slice(&[
-            0xC0, 0x0C, 0, 28, 0, 1, 0, 0, 0, 60, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 1,
+            0xC0, 0x0C, 0, 28, 0, 1, 0, 0, 0, 60, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 1,
         ]);
         let parsed = parse_response(&pkt).unwrap();
         assert_eq!(parsed.a_records, vec![Ipv4Addr::new(93, 184, 216, 34)]);
@@ -290,7 +277,10 @@ mod tests {
             pkt[12] = flag | 0x03;
             pkt[13..16].copy_from_slice(b"abc");
             pkt[16] = 0;
-            assert!(matches!(parse_question(&pkt), Err(WireError::InvalidPointer)));
+            assert!(matches!(
+                parse_question(&pkt),
+                Err(WireError::InvalidPointer)
+            ));
         }
 
         let mut empty_q = vec![0u8; 16];

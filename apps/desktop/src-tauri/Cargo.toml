@@ -25,7 +25,6 @@ dnsplane-core = { path = "../../../crates/dnsplane-core" }
 dnsplane-probe = { path = "../../../crates/dnsplane-probe" }
 dnsplane-proxy = { path = "../../../crates/dnsplane-proxy" }
 dnsplane-win = { path = "../../../crates/dnsplane-win" }
-parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["tray-icon", "image-png"] }

@@ -2,18 +2,20 @@
 
 mod cli;
 mod commands;
+mod privileged;
 mod tray;
 mod updater;
 
 use clap::Parser;
-use cli::{Cli, run_cli_command, run_internal_apply};
+use cli::{Cli, run_cli_command};
 use commands::AppState;
 use dnsplane_core::model::WindowBounds;
 use dnsplane_core::store::ConfigStore;
-use tokio::sync::Mutex;
+use privileged::run_internal_apply;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WindowEvent};
+use tokio::sync::Mutex;
 
 fn attach_parent_console_if_needed() {
     #[cfg(windows)]
@@ -177,8 +179,9 @@ fn main() {
         }
     }
 
-    let store = ConfigStore::new(ConfigStore::default_app_dir())
-        .unwrap_or_else(|_| ConfigStore::new(std::env::temp_dir().join("DNSPlane")).expect("temp store"));
+    let store = ConfigStore::new(ConfigStore::default_app_dir()).unwrap_or_else(|_| {
+        ConfigStore::new(std::env::temp_dir().join("DNSPlane")).expect("temp store")
+    });
     let initial_settings = store.load_settings();
     let initial_bounds = initial_settings.window_bounds.clone();
     let initial_close_to_tray = initial_settings.close_to_tray;
@@ -192,6 +195,7 @@ fn main() {
         .manage(AppState {
             store,
             captive_pause: Arc::new(Mutex::new(None)),
+            captive_op_lock: Mutex::new(()),
             save_rules_lock: Mutex::new(()),
             staged_update: Arc::new(Mutex::new(None)),
             tray_visible: Arc::new(AtomicBool::new(false)),
@@ -216,13 +220,23 @@ fn main() {
                 }
             }
 
-            // Start zero-CPU push Windows network interface watcher
+            // Start zero-CPU push Windows network interface watcher with Lagged recovery + 500ms debounce
             let handle = app.handle().clone();
             if let Ok(watcher) = dnsplane_win::start_network_watcher() {
                 let mut rx = watcher.subscribe();
                 tauri::async_runtime::spawn(async move {
+                    use tokio::sync::broadcast::error::RecvError;
                     let _keep_alive = watcher;
-                    while rx.recv().await.is_ok() {
+                    while let Ok(_) | Err(RecvError::Lagged(_)) = rx.recv().await {
+                        let deadline =
+                            tokio::time::Instant::now() + std::time::Duration::from_millis(500);
+                        loop {
+                            match tokio::time::timeout_at(deadline, rx.recv()).await {
+                                Ok(Ok(_)) | Ok(Err(RecvError::Lagged(_))) => continue,
+                                Ok(Err(RecvError::Closed)) => return,
+                                Err(_) => break,
+                            }
+                        }
                         let _ = handle.emit("network-changed", ());
                     }
                 });
@@ -310,7 +324,9 @@ mod tests {
         assert!(bounds_is_on_any_monitor(120, 80, 1220, 780, &monitors));
         assert!(bounds_is_on_any_monitor(2100, 100, 1220, 780, &monitors));
         // Reject Windows minimized sentinel (-32000, -32000) and disconnected monitor bounds
-        assert!(!bounds_is_on_any_monitor(-32_000, -32_000, 1220, 780, &monitors));
+        assert!(!bounds_is_on_any_monitor(
+            -32_000, -32_000, 1220, 780, &monitors
+        ));
         assert!(!bounds_is_on_any_monitor(4200, 100, 1220, 780, &monitors));
         assert!(!bounds_is_on_any_monitor(100, 1060, 1220, 780, &monitors));
     }

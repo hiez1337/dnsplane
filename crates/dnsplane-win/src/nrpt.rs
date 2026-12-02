@@ -1,3 +1,4 @@
+use crate::validation::{validate_ip_addr, validate_nrpt_subkey_name};
 use anyhow::{Context, Result};
 use dnsplane_core::catalog::excluded_sinkhole_ips;
 use dnsplane_core::model::NrptRuleSnapshot;
@@ -6,7 +7,8 @@ use std::collections::HashSet;
 use winreg::RegKey;
 use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE};
 
-const NRPT_POLICY_PATH: &str = r"SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig";
+const NRPT_POLICY_PATH: &str =
+    r"SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,7 +42,10 @@ pub fn evaluate_nrpt_flags(
     }
     for ns in namespace {
         let low = ns.to_ascii_lowercase();
-        if (low.contains("googleapis.com") || low.contains("antigravity") || low.contains("openai") || low.contains("gemini"))
+        if (low.contains("googleapis.com")
+            || low.contains("antigravity")
+            || low.contains("openai")
+            || low.contains("gemini"))
             && !servers.is_empty()
             && !reasons.iter().any(|r| r.contains("AI/Google"))
         {
@@ -54,10 +59,15 @@ pub fn audit_nrpt_rules() -> NrptAuditReport {
     let excluded: HashSet<String> = excluded_sinkhole_ips().into_iter().map(|e| e.ip).collect();
     let mut rules = Vec::new();
 
-    if let Ok(root) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(NRPT_POLICY_PATH, KEY_READ) {
+    if let Ok(root) =
+        RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(NRPT_POLICY_PATH, KEY_READ)
+    {
         for name in root.enum_keys().flatten() {
             if let Ok(sub) = root.open_subkey_with_flags(&name, KEY_READ) {
-                let namespace: Vec<String> = sub.get_value("Name").unwrap_or_default();
+                let namespace: Vec<String> = sub
+                    .get_value::<Vec<String>, _>("Name")
+                    .or_else(|_| sub.get_value::<String, _>("Name").map(|s| vec![s]))
+                    .unwrap_or_default();
                 let servers_raw: String = sub.get_value("GenericDNSServers").unwrap_or_default();
                 let servers: Vec<String> = servers_raw
                     .split([';', ',', ' '])
@@ -66,7 +76,8 @@ pub fn audit_nrpt_rules() -> NrptAuditReport {
                     .map(str::to_string)
                     .collect();
                 let comment: Option<String> = sub.get_value("Comment").ok();
-                let reasons = evaluate_nrpt_flags(&namespace, &servers, comment.as_deref(), &excluded);
+                let reasons =
+                    evaluate_nrpt_flags(&namespace, &servers, comment.as_deref(), &excluded);
                 rules.push(NrptRuleSnapshot {
                     name,
                     namespace,
@@ -101,7 +112,8 @@ pub fn clean_flagged_nrpt_rules() -> Result<usize> {
 
     let mut removed = 0usize;
     for rule in audit.rules.into_iter().filter(|r| r.is_flagged) {
-        if root.delete_subkey_all(&rule.name).is_ok() {
+        let safe_name = validate_nrpt_subkey_name(&rule.name)?;
+        if root.delete_subkey_all(safe_name).is_ok() {
             removed += 1;
         }
     }
@@ -110,12 +122,22 @@ pub fn clean_flagged_nrpt_rules() -> Result<usize> {
 }
 
 pub fn restore_nrpt_rules(rules: &[NrptRuleSnapshot]) -> Result<usize> {
+    for r in rules {
+        validate_nrpt_subkey_name(&r.name)?;
+        for srv in &r.generic_dns_servers {
+            let trimmed = srv.trim();
+            if !trimmed.is_empty() {
+                validate_ip_addr(trimmed)?;
+            }
+        }
+    }
     let (root, _) = RegKey::predef(HKEY_LOCAL_MACHINE)
         .create_subkey(NRPT_POLICY_PATH)
         .context("failed to open/create NRPT DnsPolicyConfig (requires Administrator)")?;
     let mut restored = 0usize;
     for r in rules {
-        let (sub, _) = root.create_subkey(&r.name)?;
+        let safe_name = validate_nrpt_subkey_name(&r.name)?;
+        let (sub, _) = root.create_subkey(safe_name)?;
         sub.set_value("Version", &2u32)?;
         sub.set_value("Name", &r.namespace)?;
         let joined = r.generic_dns_servers.join(";");

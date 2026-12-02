@@ -8,10 +8,8 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
 };
 use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
 
-#[derive(Debug, Clone)]
-pub struct NetworkChangeEvent {
-    pub notification_type: i32,
-}
+#[derive(Debug, Clone, Copy)]
+pub struct NetworkChangeEvent;
 
 struct CallbackCtx {
     tx: broadcast::Sender<NetworkChangeEvent>,
@@ -20,15 +18,13 @@ struct CallbackCtx {
 unsafe extern "system" fn on_ip_interface_change(
     caller_context: *const c_void,
     _row: *const MIB_IPINTERFACE_ROW,
-    notification_type: MIB_NOTIFICATION_TYPE,
+    _notification_type: MIB_NOTIFICATION_TYPE,
 ) {
     if caller_context.is_null() {
         return;
     }
     let ctx = unsafe { &*(caller_context as *const CallbackCtx) };
-    let _ = ctx.tx.send(NetworkChangeEvent {
-        notification_type,
-    });
+    let _ = ctx.tx.send(NetworkChangeEvent);
 }
 
 /// Push-driven Windows IP interface change listener (`NotifyIpInterfaceChange`, 0% idle CPU).

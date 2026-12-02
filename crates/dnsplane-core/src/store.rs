@@ -1,5 +1,7 @@
 use crate::catalog::{builtin_catalog, builtin_rule_packs};
-use crate::model::{AppSettings, BackupSnapshot, ResolverCatalog, ResolverProfile, SplitDnsRule, UserBundle};
+use crate::model::{
+    AppSettings, BackupSnapshot, ResolverCatalog, ResolverProfile, SplitDnsRule, UserBundle,
+};
 use anyhow::{Context, Result};
 use chrono::Utc;
 use std::collections::HashMap;
@@ -127,6 +129,7 @@ impl ConfigStore {
     }
 
     pub fn import_bundle(&self, bundle: &UserBundle) -> Result<()> {
+        validate_user_bundle(bundle)?;
         self.save_settings(&bundle.settings)?;
         self.save_custom_resolvers(&bundle.custom_resolvers)?;
         self.save_rules(&bundle.split_rules)?;
@@ -139,15 +142,29 @@ impl ConfigStore {
             let safe_label: String = snapshot
                 .label
                 .chars()
-                .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' })
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' {
+                        c
+                    } else {
+                        '-'
+                    }
+                })
                 .take(28)
                 .collect();
             let trimmed = safe_label.trim_matches('-');
-            let label_part = if trimmed.is_empty() { "snapshot" } else { trimmed };
+            let label_part = if trimmed.is_empty() {
+                "snapshot"
+            } else {
+                trimmed
+            };
             // Distinct names even when concurrent service tasks save the same label.
             let nonce = uuid::Uuid::new_v4().simple();
             snapshot.id = format!("dns-backup-{stamp}-{nonce}-{label_part}");
-        } else if snapshot.id.contains('/') || snapshot.id.contains('\\') || snapshot.id.contains("..") || snapshot.id.contains(':') {
+        } else if snapshot.id.contains('/')
+            || snapshot.id.contains('\\')
+            || snapshot.id.contains("..")
+            || snapshot.id.contains(':')
+        {
             anyhow::bail!("invalid backup id");
         }
         let path = self.backups_dir().join(format!("{}.json", snapshot.id));
@@ -180,9 +197,80 @@ impl ConfigStore {
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
-    let raw = fs::read_to_string(path)
-        .with_context(|| format!("failed to read {}", path.display()))?;
+    let raw =
+        fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
     serde_json::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))
+}
+
+fn validate_https_url(raw: &str, label: &str) -> Result<()> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        anyhow::bail!("{label} must be a valid https:// URL without whitespace");
+    }
+    let for_parse = trimmed.replace("{?dns}", "");
+    let parsed =
+        url::Url::parse(&for_parse).with_context(|| format!("invalid {label}: '{trimmed}'"))?;
+    if parsed.scheme() != "https" || parsed.host_str().is_none_or(|h| h.is_empty()) {
+        anyhow::bail!("{label} must use https:// with a valid hostname");
+    }
+    Ok(())
+}
+
+pub fn validate_user_bundle(bundle: &UserBundle) -> Result<()> {
+    if bundle.schema_version != 1 {
+        anyhow::bail!(
+            "unsupported config bundle schemaVersion {} (expected 1)",
+            bundle.schema_version
+        );
+    }
+
+    if !bundle.settings.catalog_url.trim().is_empty() {
+        validate_https_url(&bundle.settings.catalog_url, "settings.catalogUrl")?;
+    }
+
+    for (idx, resolver) in bundle.custom_resolvers.iter().enumerate() {
+        let id = resolver.id.trim();
+        if id.is_empty()
+            || id.len() > 128
+            || id.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
+            anyhow::bail!("customResolvers[{idx}].id is empty or contains invalid characters");
+        }
+        if resolver.name.trim().is_empty() {
+            anyhow::bail!("customResolvers[{idx}].name cannot be empty");
+        }
+        validate_https_url(&resolver.doh_url, &format!("customResolvers[{idx}].dohUrl"))?;
+        for ip in &resolver.ipv4 {
+            ip.trim().parse::<std::net::Ipv4Addr>().with_context(|| {
+                format!("customResolvers[{idx}].ipv4 contains invalid IPv4 '{ip}'")
+            })?;
+        }
+        for ip in &resolver.ipv6 {
+            ip.trim().parse::<std::net::Ipv6Addr>().with_context(|| {
+                format!("customResolvers[{idx}].ipv6 contains invalid IPv6 '{ip}'")
+            })?;
+        }
+    }
+
+    for (idx, rule) in bundle.split_rules.iter().enumerate() {
+        if rule.id.trim().is_empty() {
+            anyhow::bail!("splitRules[{idx}].id cannot be empty");
+        }
+        if rule.name.trim().is_empty() {
+            anyhow::bail!("splitRules[{idx}].name cannot be empty");
+        }
+        if rule.primary_resolver_id.trim().is_empty() {
+            anyhow::bail!("splitRules[{idx}].primaryResolverId cannot be empty");
+        }
+        for domain in &rule.domains {
+            let trimmed = domain.trim();
+            if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+                anyhow::bail!("splitRules[{idx}].domains contains an invalid domain '{domain}'");
+            }
+        }
+    }
+
+    Ok(())
 }
 
 pub fn write_json_atomic<T: serde::Serialize + ?Sized>(path: &Path, value: &T) -> Result<()> {
@@ -191,11 +279,10 @@ pub fn write_json_atomic<T: serde::Serialize + ?Sized>(path: &Path, value: &T) -
     }
     let tmp = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4().simple()));
     let json = serde_json::to_string_pretty(value)?;
-    fs::write(&tmp, json.as_bytes())?;
-    if path.exists() {
-        let _ = fs::remove_file(path);
+    if let Err(err) = fs::write(&tmp, json.as_bytes()).and_then(|()| fs::rename(&tmp, path)) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err.into());
     }
-    fs::rename(&tmp, path)?;
     Ok(())
 }
 
@@ -218,7 +305,9 @@ mod tests {
             vec![],
         )
         .unwrap();
-        store.save_custom_resolvers(std::slice::from_ref(&custom)).unwrap();
+        store
+            .save_custom_resolvers(std::slice::from_ref(&custom))
+            .unwrap();
 
         let eff = store.effective_catalog();
         assert!(eff.resolvers.iter().any(|r| r.id == custom.id));
@@ -338,5 +427,74 @@ mod tests {
         let reloaded = store.load_settings();
         assert!(reloaded.close_to_tray);
         assert_eq!(reloaded.settings_version, 2);
+    }
+
+    #[test]
+    fn import_bundle_validates_schema_urls_and_ips_without_clobbering_existing_files() {
+        let dir = tempdir().unwrap();
+        let store = ConfigStore::new(dir.path().to_path_buf()).unwrap();
+        let initial = AppSettings {
+            close_to_tray: true,
+            ..Default::default()
+        };
+        store.save_settings(&initial).unwrap();
+
+        let base_bundle = store.export_bundle();
+
+        // Unsupported schema version
+        let mut bad_schema = base_bundle.clone();
+        bad_schema.schema_version = 99;
+        assert!(store.import_bundle(&bad_schema).is_err());
+
+        // Non-https catalog URL
+        let mut bad_cat_url = base_bundle.clone();
+        bad_cat_url.settings.catalog_url = "http://insecure.example/catalog.json".to_string();
+        assert!(store.import_bundle(&bad_cat_url).is_err());
+
+        // Invalid custom resolver IPv4
+        let mut bad_ip = base_bundle.clone();
+        let mut custom = build_personal_resolver(
+            PersonalProvider::GenericCustom,
+            "https://dns.example.com/dns-query",
+            Some("Example"),
+            None,
+            vec!["1.1.1.1".to_string()],
+        )
+        .unwrap();
+        custom.ipv4.push("not-an-ip".to_string());
+        bad_ip.custom_resolvers = vec![custom];
+        assert!(store.import_bundle(&bad_ip).is_err());
+
+        // Invalid custom resolver DoH URL
+        let mut bad_doh = base_bundle.clone();
+        let mut custom2 = build_personal_resolver(
+            PersonalProvider::GenericCustom,
+            "https://dns.example.com/dns-query",
+            Some("Example"),
+            None,
+            vec![],
+        )
+        .unwrap();
+        custom2.doh_url = "ftp://dns.example.com/dns-query".to_string();
+        bad_doh.custom_resolvers = vec![custom2];
+        assert!(store.import_bundle(&bad_doh).is_err());
+
+        // Invalid split rule domain
+        let mut bad_rule = base_bundle.clone();
+        bad_rule.split_rules.push(SplitDnsRule {
+            id: "r1".to_string(),
+            name: "Bad".to_string(),
+            enabled: true,
+            domains: vec!["bad domain with spaces".to_string()],
+            primary_resolver_id: "cloudflare".to_string(),
+            fallback_resolver_ids: vec![],
+            block_aaaa: false,
+            strip_https_svcb: false,
+            builtin: false,
+        });
+        assert!(store.import_bundle(&bad_rule).is_err());
+
+        // Original settings remain untouched after all rejected imports
+        assert!(store.load_settings().close_to_tray);
     }
 }

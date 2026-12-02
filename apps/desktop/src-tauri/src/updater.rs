@@ -60,11 +60,16 @@ if ($RestartService -eq 1) {
 Start-Process -FilePath $TargetExe -WorkingDirectory $targetDir
 if (Test-Path -LiteralPath $StagedDir) { Remove-Item -LiteralPath $StagedDir -Recurse -Force -ErrorAction SilentlyContinue }
 if ($ZipPath -and (Test-Path -LiteralPath $ZipPath)) { Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue }
+if ($PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) { Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue }
 "#;
 
 fn is_dir_writable(dir: &Path) -> bool {
     let probe = dir.join(format!(".dnsplane-update-probe.{}", std::process::id()));
-    match fs::OpenOptions::new().create_new(true).write(true).open(&probe) {
+    match fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&probe)
+    {
         Ok(_) => {
             let _ = fs::remove_file(&probe);
             true
@@ -74,16 +79,46 @@ fn is_dir_writable(dir: &Path) -> bool {
 }
 
 fn quote_cli_arg(raw: &str) -> String {
-    format!("\"{}\"", raw.replace('"', "\\\""))
+    let mut out = String::with_capacity(raw.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for ch in raw.chars() {
+        match ch {
+            '\\' => backslashes += 1,
+            '"' => {
+                for _ in 0..(backslashes * 2 + 1) {
+                    out.push('\\');
+                }
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                for _ in 0..backslashes {
+                    out.push('\\');
+                }
+                backslashes = 0;
+                out.push(ch);
+            }
+        }
+    }
+    for _ in 0..(backslashes * 2) {
+        out.push('\\');
+    }
+    out.push('"');
+    out
 }
 
-pub fn launch_staged_update_installer(staged: &StagedUpdateInfo, restart_service: bool) -> Result<()> {
+pub fn launch_staged_update_installer(
+    staged: &StagedUpdateInfo,
+    restart_service: bool,
+) -> Result<()> {
     let staged_exe = Path::new(&staged.staged_exe_path);
     if !staged_exe.is_file() {
         bail!("Staged executable does not exist: {}", staged_exe.display());
     }
 
-    let current_exe = std::env::current_exe().context("cannot determine current executable path")?;
+    let current_exe =
+        std::env::current_exe().context("cannot determine current executable path")?;
     let target_dir = current_exe
         .parent()
         .ok_or_else(|| anyhow::anyhow!("current executable has no parent directory"))?;
@@ -92,8 +127,12 @@ pub fn launch_staged_update_installer(staged: &StagedUpdateInfo, restart_service
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| std::env::temp_dir().join("DNSPlane"));
-    fs::create_dir_all(&script_dir)
-        .with_context(|| format!("failed to create update script dir {}", script_dir.display()))?;
+    fs::create_dir_all(&script_dir).with_context(|| {
+        format!(
+            "failed to create update script dir {}",
+            script_dir.display()
+        )
+    })?;
     let script_path = script_dir.join("apply-update.ps1");
     fs::write(&script_path, UPDATE_PS_SCRIPT.as_bytes())
         .with_context(|| format!("failed to write {}", script_path.display()))?;
@@ -163,9 +202,8 @@ pub fn launch_staged_update_installer(staged: &StagedUpdateInfo, restart_service
             ]
             .join(" ");
 
-            let to_wide = |s: &OsStr| -> Vec<u16> {
-                s.encode_wide().chain(std::iter::once(0)).collect()
-            };
+            let to_wide =
+                |s: &OsStr| -> Vec<u16> { s.encode_wide().chain(std::iter::once(0)).collect() };
             let verb_w = to_wide(OsStr::new("runas"));
             let file_w = to_wide(OsStr::new("powershell.exe"));
             let params_w = to_wide(OsStr::new(&params));
@@ -196,4 +234,22 @@ pub fn launch_staged_update_installer(staged: &StagedUpdateInfo, restart_service
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quote_cli_arg_handles_spaces_quotes_and_trailing_backslashes() {
+        assert_eq!(
+            quote_cli_arg(r"C:\Apps\DNSPlane\dnsplane.exe"),
+            r#""C:\Apps\DNSPlane\dnsplane.exe""#
+        );
+        assert_eq!(
+            quote_cli_arg(r"C:\Program Files\DNSPlane\"),
+            r#""C:\Program Files\DNSPlane\\""#
+        );
+        assert_eq!(quote_cli_arg(r#"a\"b\"#), r#""a\\\"b\\""#);
+    }
 }

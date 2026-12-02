@@ -8,19 +8,24 @@ use dnsplane_core::wire::{
     QTYPE_AAAA, QTYPE_HTTPS, QTYPE_SVCB, RCODE_NOERROR, RCODE_SERVFAIL, parse_question,
     parse_response, rewrite_txid, synthesize_empty_reply,
 };
-use dnsplane_probe::{BootstrapResolver, query_doh_raw};
+use dnsplane_probe::{BootstrapResolver, DohClient, resolve_candidate_doh_ips};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::ErrorKind;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener as StdTcpListener, UdpSocket as StdUdpSocket};
+use std::net::{
+    IpAddr, Ipv4Addr, SocketAddr, TcpListener as StdTcpListener, UdpSocket as StdUdpSocket,
+};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
-use tokio::sync::watch;
-use url::Url;
+use tokio::sync::{Mutex as AsyncMutex, Semaphore, watch};
+use tokio::task::JoinHandle;
+
+const MAX_IN_FLIGHT_QUERIES: usize = 256;
+const PROXY_STOP_TIMEOUT: Duration = Duration::from_secs(2);
 
 const CANDIDATE_LOOPBACK_IPS: &[Ipv4Addr] = &[
     Ipv4Addr::new(127, 0, 0, 53),
@@ -74,6 +79,8 @@ struct Routing {
     default_upstream_id: String,
     fallback_upstream_ids: Vec<String>,
     bootstrap: BootstrapResolver,
+    doh: DohClient,
+    last_healthy_ip: RwLock<HashMap<String, Option<IpAddr>>>,
     cache: DnsCache,
     breaker: UpstreamCircuitBreaker,
 }
@@ -92,6 +99,8 @@ impl Routing {
             default_upstream_id,
             fallback_upstream_ids,
             bootstrap: BootstrapResolver::new(),
+            doh: DohClient::new(),
+            last_healthy_ip: RwLock::new(HashMap::new()),
             cache: DnsCache::new(DEFAULT_MAX_CACHE_ENTRIES),
             breaker: UpstreamCircuitBreaker::new(2, Duration::from_secs(30)),
         }
@@ -102,6 +111,7 @@ struct SharedState {
     routing: RwLock<Arc<Routing>>,
     lan_upstream: Option<SocketAddr>,
     upstream_timeout: Duration,
+    in_flight: Arc<Semaphore>,
     log: QueryLog,
     total_queries: AtomicU64,
     cache_hits: AtomicU64,
@@ -116,6 +126,7 @@ pub struct ProxyHandle {
     listen_addr: SocketAddr,
     state: Arc<SharedState>,
     shutdown_tx: watch::Sender<bool>,
+    tasks: Arc<AsyncMutex<Vec<JoinHandle<()>>>>,
 }
 
 impl ProxyHandle {
@@ -153,12 +164,38 @@ impl ProxyHandle {
         fallback_upstream_ids: Vec<String>,
         bypass_lan: bool,
     ) {
-        let routing = Routing::new(resolvers, rules, default_upstream_id, fallback_upstream_ids, bypass_lan);
+        let routing = Routing::new(
+            resolvers,
+            rules,
+            default_upstream_id,
+            fallback_upstream_ids,
+            bypass_lan,
+        );
         *self.state.routing.write() = Arc::new(routing);
     }
 
-    pub fn stop(&self) {
+    pub async fn stop(&self) {
         let _ = self.shutdown_tx.send(true);
+        let mut handles = {
+            let mut guard = self.tasks.lock().await;
+            std::mem::take(&mut *guard)
+        };
+        if handles.is_empty() {
+            return;
+        }
+        let await_all = async {
+            for handle in handles.iter_mut() {
+                let _ = handle.await;
+            }
+        };
+        if tokio::time::timeout(PROXY_STOP_TIMEOUT, await_all)
+            .await
+            .is_err()
+        {
+            for handle in handles {
+                handle.abort();
+            }
+        }
     }
 }
 
@@ -217,6 +254,7 @@ pub async fn start_split_proxy_with_loopback_v6(
         routing: RwLock::new(Arc::new(routing)),
         lan_upstream: config.lan_upstream,
         upstream_timeout: Duration::from_millis(config.upstream_timeout_ms.clamp(500, 5000)),
+        in_flight: Arc::new(Semaphore::new(MAX_IN_FLIGHT_QUERIES)),
         log: QueryLog::new(),
         total_queries: AtomicU64::new(0),
         cache_hits: AtomicU64::new(0),
@@ -228,14 +266,16 @@ pub async fn start_split_proxy_with_loopback_v6(
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
+    let mut tasks = Vec::with_capacity(listeners.len() * 2);
     for (udp, tcp) in listeners {
-        serve_dns(udp, tcp, &state, shutdown_rx.clone());
+        tasks.extend(serve_dns(udp, tcp, &state, shutdown_rx.clone()));
     }
 
     Ok(ProxyHandle {
         listen_addr: actual_addr,
         state,
         shutdown_tx,
+        tasks: Arc::new(AsyncMutex::new(tasks)),
     })
 }
 
@@ -274,9 +314,9 @@ fn serve_dns(
     tcp: TcpListener,
     state: &Arc<SharedState>,
     shutdown_rx: watch::Receiver<bool>,
-) {
+) -> [JoinHandle<()>; 2] {
     // UDP listener loop
-    {
+    let udp_task = {
         let udp_sock = Arc::clone(&udp);
         let st = Arc::clone(state);
         let mut rx = shutdown_rx.clone();
@@ -293,12 +333,23 @@ fn serve_dns(
                                 let pkt = buf[..n].to_vec();
                                 let sock = Arc::clone(&udp_sock);
                                 let st_inner = Arc::clone(&st);
-                                tokio::spawn(async move {
-                                    let reply = handle_dns_packet(&st_inner, &pkt).await;
-                                    if !reply.is_empty() {
-                                        let _ = sock.send_to(&reply, peer).await;
+                                match st.in_flight.clone().try_acquire_owned() {
+                                    Ok(permit) => {
+                                        tokio::spawn(async move {
+                                            let _permit = permit;
+                                            let reply = handle_dns_packet(&st_inner, &pkt).await;
+                                            if !reply.is_empty() {
+                                                let _ = sock.send_to(&reply, peer).await;
+                                            }
+                                        });
                                     }
-                                });
+                                    Err(_) => {
+                                        st_inner.errors.fetch_add(1, Ordering::Relaxed);
+                                        if let Ok(reply) = synthesize_empty_reply(&pkt, RCODE_SERVFAIL) {
+                                            let _ = sock.send_to(&reply, peer).await;
+                                        }
+                                    }
+                                }
                             }
                             Err(e) if is_transient_udp_error(&e) => continue,
                             Err(_) => break,
@@ -306,11 +357,11 @@ fn serve_dns(
                     }
                 }
             }
-        });
-    }
+        })
+    };
 
     // TCP listener loop (RFC 1035 2-byte length prefix)
-    {
+    let tcp_task = {
         let st = Arc::clone(state);
         let mut rx = shutdown_rx;
         tokio::spawn(async move {
@@ -322,55 +373,64 @@ fn serve_dns(
                     res = tcp.accept() => {
                         if let Ok((mut stream, _)) = res {
                             let st_inner = Arc::clone(&st);
-                            tokio::spawn(async move {
-                                let mut len_buf = [0u8; 2];
-                                if !matches!(
-                                    tokio::time::timeout(
-                                        Duration::from_secs(5),
-                                        stream.read_exact(&mut len_buf)
-                                    )
-                                    .await,
-                                    Ok(Ok(_))
-                                ) {
-                                    return;
+                            match st.in_flight.clone().try_acquire_owned() {
+                                Ok(permit) => {
+                                    tokio::spawn(async move {
+                                        let _permit = permit;
+                                        let mut len_buf = [0u8; 2];
+                                        if !matches!(
+                                            tokio::time::timeout(
+                                                Duration::from_secs(5),
+                                                stream.read_exact(&mut len_buf)
+                                            )
+                                            .await,
+                                            Ok(Ok(_))
+                                        ) {
+                                            return;
+                                        }
+                                        let qlen = u16::from_be_bytes(len_buf) as usize;
+                                        if !(12..=4096).contains(&qlen) {
+                                            return;
+                                        }
+                                        let mut pkt = vec![0u8; qlen];
+                                        if !matches!(
+                                            tokio::time::timeout(
+                                                Duration::from_secs(5),
+                                                stream.read_exact(&mut pkt)
+                                            )
+                                            .await,
+                                            Ok(Ok(_))
+                                        ) {
+                                            return;
+                                        }
+                                        let reply = handle_dns_packet(&st_inner, &pkt).await;
+                                        if !reply.is_empty()
+                                            && let Ok(rlen) = u16::try_from(reply.len())
+                                        {
+                                            let mut framed = Vec::with_capacity(2 + reply.len());
+                                            framed.extend_from_slice(&rlen.to_be_bytes());
+                                            framed.extend_from_slice(&reply);
+                                            let _ = tokio::time::timeout(
+                                                Duration::from_secs(5),
+                                                stream.write_all(&framed),
+                                            )
+                                            .await;
+                                        }
+                                    });
                                 }
-                                let qlen = u16::from_be_bytes(len_buf) as usize;
-                                if !(12..=4096).contains(&qlen) {
-                                    return;
+                                Err(_) => {
+                                    st_inner.errors.fetch_add(1, Ordering::Relaxed);
                                 }
-                                let mut pkt = vec![0u8; qlen];
-                                if !matches!(
-                                    tokio::time::timeout(
-                                        Duration::from_secs(5),
-                                        stream.read_exact(&mut pkt)
-                                    )
-                                    .await,
-                                    Ok(Ok(_))
-                                ) {
-                                    return;
-                                }
-                                let reply = handle_dns_packet(&st_inner, &pkt).await;
-                                if !reply.is_empty()
-                                    && let Ok(rlen) = u16::try_from(reply.len())
-                                {
-                                    let mut framed = Vec::with_capacity(2 + reply.len());
-                                    framed.extend_from_slice(&rlen.to_be_bytes());
-                                    framed.extend_from_slice(&reply);
-                                    let _ = tokio::time::timeout(
-                                        Duration::from_secs(5),
-                                        stream.write_all(&framed),
-                                    )
-                                    .await;
-                                }
-                            });
+                            }
                         }
                     }
                 }
             }
-        });
-    }
-}
+        })
+    };
 
+    [udp_task, tcp_task]
+}
 
 async fn handle_dns_packet(state: &SharedState, query: &[u8]) -> Vec<u8> {
     let started = Instant::now();
@@ -497,35 +557,13 @@ async fn handle_dns_packet(state: &SharedState, query: &[u8]) -> Vec<u8> {
             continue;
         };
 
-        let doh_host = Url::parse(&prof.doh_url)
-            .ok()
-            .and_then(|u| u.host_str().map(str::to_string));
-
-        let candidate_ips: Vec<Option<IpAddr>> = if let Some(ref h) = doh_host {
-            let mut ips: Vec<IpAddr> = if prof.dynamic_bootstrap {
-                routing
-                    .bootstrap
-                    .resolve_host(h, &prof.ipv4)
-                    .await
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            for raw in &prof.ipv4 {
-                if let Ok(ip) = raw.parse::<IpAddr>()
-                    && !ips.contains(&ip)
-                {
-                    ips.push(ip);
-                }
-            }
-            if ips.is_empty() {
-                vec![None]
-            } else {
-                ips.into_iter().take(4).map(Some).collect()
-            }
-        } else {
-            vec![None]
-        };
+        let mut candidate_ips = resolve_candidate_doh_ips(prof, &routing.bootstrap).await;
+        if let Some(preferred) = routing.last_healthy_ip.read().get(upstream_id).copied()
+            && let Some(pos) = candidate_ips.iter().position(|c| *c == preferred)
+            && pos > 0
+        {
+            candidate_ips.swap(0, pos);
+        }
 
         let per_try_timeout = if candidate_ips.len() > 1 {
             state.upstream_timeout.min(Duration::from_millis(1200))
@@ -535,12 +573,21 @@ async fn handle_dns_packet(state: &SharedState, query: &[u8]) -> Vec<u8> {
 
         let mut outcome_opt = None;
         for pinned_ip in candidate_ips {
-            if let Ok(outcome) =
-                query_doh_raw(&prof.doh_url, query, pinned_ip, per_try_timeout).await
+            if let Ok(outcome) = routing
+                .doh
+                .query(&prof.doh_url, query, pinned_ip, per_try_timeout)
+                .await
             {
+                routing
+                    .last_healthy_ip
+                    .write()
+                    .insert(upstream_id.clone(), outcome.used_ip);
                 outcome_opt = Some(outcome);
                 break;
             }
+        }
+        if outcome_opt.is_none() {
+            routing.last_healthy_ip.write().remove(upstream_id);
         }
 
         if let Some(outcome) = outcome_opt {
@@ -550,9 +597,12 @@ async fn handle_dns_packet(state: &SharedState, query: &[u8]) -> Vec<u8> {
             if let Ok(parsed) = parse_response(&wire)
                 && parsed.rcode == RCODE_NOERROR
             {
-                routing
-                    .cache
-                    .insert(&question.qname, question.qtype, wire.clone(), parsed.min_ttl);
+                routing.cache.insert(
+                    &question.qname,
+                    question.qtype,
+                    wire.clone(),
+                    parsed.min_ttl,
+                );
             }
             let is_failover = primary_id.as_deref() != Some(upstream_id.as_str());
             let action = if is_failover {
@@ -590,7 +640,11 @@ async fn handle_dns_packet(state: &SharedState, query: &[u8]) -> Vec<u8> {
 }
 
 async fn forward_udp(target: SocketAddr, query: &[u8], timeout: Duration) -> Result<Vec<u8>> {
-    let bind_addr = if target.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
+    let bind_addr = if target.is_ipv6() {
+        "[::]:0"
+    } else {
+        "0.0.0.0:0"
+    };
     let sock = UdpSocket::bind(bind_addr).await?;
     sock.connect(target).await?;
     sock.send(query).await?;
@@ -605,6 +659,7 @@ mod tests {
     use dnsplane_core::model::{ResolverCategory, TrustTier};
     use dnsplane_core::wire::{QTYPE_A, build_query};
     use tokio::net::TcpListener;
+    use url::Url;
 
     async fn spawn_mock_doh(return_ip: [u8; 4]) -> (String, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -630,8 +685,22 @@ mod tests {
                         reply[3] = 0x80;
                         reply[7] = 1;
                         reply.extend_from_slice(&[
-                            0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, return_ip[0], return_ip[1],
-                            return_ip[2], return_ip[3],
+                            0xC0,
+                            0x0C,
+                            0,
+                            1,
+                            0,
+                            1,
+                            0,
+                            0,
+                            0,
+                            60,
+                            0,
+                            4,
+                            return_ip[0],
+                            return_ip[1],
+                            return_ip[2],
+                            return_ip[3],
                         ]);
                     }
                     let hdr = format!(
@@ -739,7 +808,7 @@ mod tests {
         assert_eq!(stats.cache_hits, 1);
         assert_eq!(proxy.recent_queries(10).len(), 4);
 
-        proxy.stop();
+        proxy.stop().await;
         h1.abort();
     }
 
@@ -815,7 +884,7 @@ mod tests {
                 parse_response(&buf[..len]).unwrap().a_records,
                 [Ipv4Addr::new(192, 0, 2, 7)]
             );
-            proxy.stop();
+            proxy.stop().await;
             server.abort();
         })
         .await
@@ -878,7 +947,7 @@ mod tests {
                 parse_response(&buf[..n]).unwrap().a_records,
                 [Ipv4Addr::new(192, 0, 2, 2)]
             );
-            proxy.stop();
+            proxy.stop().await;
             relay.abort();
             old_server.abort();
             new_server.abort();
@@ -960,7 +1029,7 @@ mod tests {
         assert_eq!(events.len(), 3);
         assert!(events.iter().all(|e| e.action == QueryAction::Failover));
 
-        proxy.stop();
+        proxy.stop().await;
         h1.abort();
     }
 }

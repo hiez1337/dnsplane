@@ -10,7 +10,6 @@ chrono.workspace = true
 dnsplane-core = { path = "../dnsplane-core" }
 dnsplane-probe = { path = "../dnsplane-probe" }
 dnsplane-proxy = { path = "../dnsplane-proxy" }
-parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

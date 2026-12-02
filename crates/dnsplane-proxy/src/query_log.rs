@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use tokio::sync::broadcast;
 
 pub const MAX_RING_ENTRIES: usize = 500;
 
@@ -41,7 +40,6 @@ pub struct QueryLog {
     ring: Arc<RwLock<VecDeque<QueryEvent>>>,
     paused: Arc<AtomicBool>,
     seq: Arc<AtomicU64>,
-    tx: broadcast::Sender<QueryEvent>,
 }
 
 impl Default for QueryLog {
@@ -52,12 +50,10 @@ impl Default for QueryLog {
 
 impl QueryLog {
     pub fn new() -> Self {
-        let (tx, _) = broadcast::channel(256);
         Self {
             ring: Arc::new(RwLock::new(VecDeque::with_capacity(MAX_RING_ENTRIES))),
             paused: Arc::new(AtomicBool::new(false)),
             seq: Arc::new(AtomicU64::new(0)),
-            tx,
         }
     }
 
@@ -86,24 +82,17 @@ impl QueryLog {
             latency_ms: (latency_ms * 10.0).round() / 10.0,
             ok,
         };
-        {
-            let mut guard = self.ring.write();
-            if guard.len() >= MAX_RING_ENTRIES {
-                guard.pop_front();
-            }
-            guard.push_back(event.clone());
+        let mut guard = self.ring.write();
+        if guard.len() >= MAX_RING_ENTRIES {
+            guard.pop_front();
         }
-        let _ = self.tx.send(event);
+        guard.push_back(event);
     }
 
     pub fn snapshot(&self, limit: usize) -> Vec<QueryEvent> {
         let guard = self.ring.read();
         let take = limit.min(guard.len());
         guard.iter().rev().take(take).cloned().collect()
-    }
-
-    pub fn subscribe(&self) -> broadcast::Receiver<QueryEvent> {
-        self.tx.subscribe()
     }
 
     pub fn set_paused(&self, paused: bool) {

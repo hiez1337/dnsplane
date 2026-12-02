@@ -180,7 +180,9 @@ impl Default for AppSettings {
             bypass_lan_domains: true,
             close_to_tray: false,
             auto_watch_network: true,
-            catalog_url: "https://raw.githubusercontent.com/hiez1337/dnsplane/main/catalog/resolvers.v1.json".to_string(),
+            catalog_url:
+                "https://raw.githubusercontent.com/hiez1337/dnsplane/main/catalog/resolvers.v1.json"
+                    .to_string(),
             favorite_resolver_ids: vec![
                 "cloudflare".to_string(),
                 "geohide".to_string(),

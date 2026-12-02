@@ -7,9 +7,21 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const BOOTSTRAP_UPSTREAMS: &[(&str, Ipv4Addr, &str)] = &[
-    ("cloudflare-dns.com", Ipv4Addr::new(1, 1, 1, 1), "https://cloudflare-dns.com/dns-query"),
-    ("dns.google", Ipv4Addr::new(8, 8, 8, 8), "https://dns.google/dns-query"),
-    ("common.dot.dns.yandex.net", Ipv4Addr::new(77, 88, 8, 1), "https://common.dot.dns.yandex.net/dns-query"),
+    (
+        "cloudflare-dns.com",
+        Ipv4Addr::new(1, 1, 1, 1),
+        "https://cloudflare-dns.com/dns-query",
+    ),
+    (
+        "dns.google",
+        Ipv4Addr::new(8, 8, 8, 8),
+        "https://dns.google/dns-query",
+    ),
+    (
+        "common.dot.dns.yandex.net",
+        Ipv4Addr::new(77, 88, 8, 1),
+        "https://common.dot.dns.yandex.net/dns-query",
+    ),
 ];
 
 #[derive(Debug, Clone)]

@@ -12,5 +12,6 @@ dnsplane-probe = { path = "../dnsplane-probe" }
 parking_lot.workspace = true
 serde.workspace = true
 tokio.workspace = true
-tracing.workspace = true
+
+[dev-dependencies]
 url.workspace = true

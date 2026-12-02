@@ -11,6 +11,10 @@ use url::Url;
 const GITHUB_LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/hiez1337/dnsplane/releases/latest";
 pub const ALLOWED_RELEASE_URL_PREFIX: &str = "https://github.com/hiez1337/dnsplane/";
+const ALLOWED_EXTERNAL_REPO_ROOTS: &[&str] = &[
+    "https://github.com/hiez1337/dnsplane",
+    "https://github.com/pingdotgg/t3code",
+];
 const MAX_UPDATE_ARCHIVE_BYTES: u64 = 100 * 1024 * 1024;
 const ALLOWED_ARCHIVE_FILES: &[&str] = &["dnsplane.exe", "README.md", "README.en.md", "LICENSE"];
 
@@ -105,8 +109,7 @@ pub fn is_newer_version(current: &str, candidate: &str) -> bool {
     }
 }
 
-/// Validates that an update release or download URL belongs to `https://github.com/hiez1337/dnsplane/`.
-pub fn validate_release_url(raw: &str) -> Result<String> {
+fn parse_github_https_url(raw: &str) -> Result<Url> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
         bail!("Release URL cannot be empty or contain whitespace");
@@ -115,10 +118,70 @@ pub fn validate_release_url(raw: &str) -> Result<String> {
     if parsed.scheme() != "https" {
         bail!("Release URL must use https://");
     }
-    if !trimmed.starts_with(ALLOWED_RELEASE_URL_PREFIX) {
+    if parsed.host_str() != Some("github.com")
+        || parsed.port().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        bail!("Release URL must point directly to https://github.com");
+    }
+    Ok(parsed)
+}
+
+/// Validates that an external GitHub URL belongs to an allowlisted repository
+/// (`https://github.com/hiez1337/dnsplane` or `https://github.com/pingdotgg/t3code`),
+/// normalizing dot-segments via `Url::parse` so `/../../` path traversal cannot escape.
+pub fn validate_release_url(raw: &str) -> Result<String> {
+    let parsed = parse_github_https_url(raw)?;
+    let normalized = parsed.as_str();
+    let allowed = ALLOWED_EXTERNAL_REPO_ROOTS.iter().any(|root| {
+        normalized == *root
+            || normalized
+                .strip_prefix(root)
+                .is_some_and(|rest| rest.starts_with('/'))
+    });
+    if !allowed {
+        bail!(
+            "Release URL must belong to https://github.com/hiez1337/dnsplane or https://github.com/pingdotgg/t3code"
+        );
+    }
+    Ok(normalized.to_string())
+}
+
+/// Strictly validates that a release/download URL belongs to `https://github.com/hiez1337/dnsplane/`.
+pub fn validate_dnsplane_release_url(raw: &str) -> Result<String> {
+    let parsed = parse_github_https_url(raw)?;
+    let normalized = parsed.as_str();
+    if !normalized.starts_with(ALLOWED_RELEASE_URL_PREFIX) {
         bail!("Release URL must start with {ALLOWED_RELEASE_URL_PREFIX}");
     }
-    Ok(trimmed.to_string())
+    Ok(normalized.to_string())
+}
+
+/// Validates that a single filename or directory component cannot traverse paths or escape `updates_root`.
+pub fn validate_update_path_component(raw: &str, field: &str) -> Result<()> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains("..")
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains(':')
+        || trimmed.chars().any(|c| c.is_control())
+    {
+        bail!("Unsafe {field} path component: '{raw}'");
+    }
+    Ok(())
+}
+
+/// Validates that a release version string is both a valid semver tuple and a safe path component.
+pub fn validate_update_version(raw: &str) -> Result<()> {
+    validate_update_path_component(raw, "version")?;
+    if parse_semver_tuple(raw).is_none() {
+        bail!("Invalid release version '{raw}'");
+    }
+    Ok(())
 }
 
 fn extract_notes_excerpt(body: &str) -> Option<String> {
@@ -264,7 +327,10 @@ pub fn extract_verified_update_zip(zip_path: &Path, dest_dir: &Path) -> Result<P
 /// Fetches the latest stable GitHub Release for DNSPlane and compares it with `current_version`.
 /// Uses the default reqwest client (respects system proxy) with a 5-second timeout.
 pub async fn check_github_release(current_version: &str) -> Result<ReleaseUpdateInfo> {
-    let cur_clean = current_version.trim().trim_start_matches(['v', 'V']).to_string();
+    let cur_clean = current_version
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .to_string();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .user_agent(format!("DNSPlane/{cur_clean}"))
@@ -289,7 +355,7 @@ pub async fn check_github_release(current_version: &str) -> Result<ReleaseUpdate
         .trim()
         .trim_start_matches(['v', 'V'])
         .to_string();
-    let release_url = validate_release_url(&release.html_url)?;
+    let release_url = validate_dnsplane_release_url(&release.html_url)?;
 
     let mut asset_url = None;
     let mut asset_name = None;
@@ -297,17 +363,20 @@ pub async fn check_github_release(current_version: &str) -> Result<ReleaseUpdate
     let mut checksums_url = None;
 
     for asset in release.assets {
+        if validate_update_path_component(&asset.name, "assetName").is_err() {
+            continue;
+        }
         let lower = asset.name.to_ascii_lowercase();
         if asset_url.is_none()
             && lower.ends_with("-windows-x64.zip")
-            && let Ok(valid_url) = validate_release_url(&asset.browser_download_url)
+            && let Ok(valid_url) = validate_dnsplane_release_url(&asset.browser_download_url)
         {
             asset_url = Some(valid_url);
             asset_name = Some(asset.name);
             asset_size = asset.size;
         } else if checksums_url.is_none()
             && lower == "sha256sums.txt"
-            && let Ok(valid_url) = validate_release_url(&asset.browser_download_url)
+            && let Ok(valid_url) = validate_dnsplane_release_url(&asset.browser_download_url)
         {
             checksums_url = Some(valid_url);
         }
@@ -357,20 +426,23 @@ where
         );
     }
 
+    validate_update_version(&info.latest_version)?;
+
     let asset_url = info
         .asset_url
         .as_deref()
         .ok_or_else(|| anyhow::anyhow!("Latest release has no Windows x64 ZIP asset"))?;
-    let asset_url = validate_release_url(asset_url)?;
+    let asset_url = validate_dnsplane_release_url(asset_url)?;
     let asset_name = info
         .asset_name
         .clone()
         .ok_or_else(|| anyhow::anyhow!("Latest release asset name is missing"))?;
+    validate_update_path_component(&asset_name, "assetName")?;
     let checksums_url = info
         .checksums_url
         .as_deref()
         .ok_or_else(|| anyhow::anyhow!("Latest release has no SHA256SUMS.txt asset"))?;
-    let checksums_url = validate_release_url(checksums_url)?;
+    let checksums_url = validate_dnsplane_release_url(checksums_url)?;
 
     let cur_clean = current_version.trim().trim_start_matches(['v', 'V']);
     let client = reqwest::Client::builder()
@@ -389,8 +461,9 @@ where
         .await
         .context("Failed to read SHA256SUMS.txt body")?;
 
-    let expected_sha256 = parse_sha256sums(&checksums_text, &asset_name)
-        .ok_or_else(|| anyhow::anyhow!("SHA256SUMS.txt does not contain checksum for {asset_name}"))?;
+    let expected_sha256 = parse_sha256sums(&checksums_text, &asset_name).ok_or_else(|| {
+        anyhow::anyhow!("SHA256SUMS.txt does not contain checksum for {asset_name}")
+    })?;
 
     let version_dir = updates_root.join(format!("v{}", info.latest_version));
     fs::create_dir_all(&version_dir)
@@ -422,15 +495,19 @@ where
         message: None,
     });
 
-    let zip_file =
-        File::create(&zip_path).with_context(|| format!("failed to create {}", zip_path.display()))?;
+    let zip_file = File::create(&zip_path)
+        .with_context(|| format!("failed to create {}", zip_path.display()))?;
     let mut writer = BufWriter::new(zip_file);
     let mut hasher = Sha256::new();
     let mut downloaded_bytes: u64 = 0;
     let mut last_emit = Instant::now();
     let mut last_percent: Option<u8> = Some(0);
 
-    while let Some(chunk) = resp.chunk().await.context("Update download stream interrupted")? {
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .context("Update download stream interrupted")?
+    {
         downloaded_bytes += chunk.len() as u64;
         if downloaded_bytes > MAX_UPDATE_ARCHIVE_BYTES {
             drop(writer);
@@ -493,7 +570,13 @@ where
         message: None,
     });
 
-    let staged_exe_path = extract_verified_update_zip(&zip_path, &staged_dir)?;
+    let zip_for_extract = zip_path.clone();
+    let staged_for_extract = staged_dir.clone();
+    let staged_exe_path = tokio::task::spawn_blocking(move || {
+        extract_verified_update_zip(&zip_for_extract, &staged_for_extract)
+    })
+    .await
+    .context("Update extraction worker panicked")??;
 
     on_progress(UpdateProgressEvent {
         status: "downloaded".to_string(),
@@ -538,6 +621,24 @@ mod tests {
             validate_release_url("https://github.com/hiez1337/dnsplane/releases/tag/v1.1.0")
                 .is_ok()
         );
+        assert_eq!(
+            validate_release_url("https://github.com/hiez1337/dnsplane").unwrap(),
+            "https://github.com/hiez1337/dnsplane"
+        );
+        assert_eq!(
+            validate_release_url("https://github.com/pingdotgg/t3code").unwrap(),
+            "https://github.com/pingdotgg/t3code"
+        );
+        // Strict release download validator rejects non-dnsplane repos
+        assert!(validate_dnsplane_release_url("https://github.com/pingdotgg/t3code").is_err());
+        // Path traversal and lookalike repo names must be rejected after URL normalization
+        assert!(
+            validate_release_url("https://github.com/hiez1337/dnsplane/../../evil/repo").is_err()
+        );
+        assert!(
+            validate_release_url("https://github.com/hiez1337/dnsplane-evil/releases").is_err()
+        );
+        assert!(validate_release_url("https://user@github.com/hiez1337/dnsplane").is_err());
         assert!(validate_release_url("https://evil.example.com/dnsplane.zip").is_err());
         assert!(
             validate_release_url("http://github.com/hiez1337/dnsplane/releases/tag/v1.1.0")
@@ -547,6 +648,22 @@ mod tests {
             validate_release_url("https://github.com/hiez1337/dnsplane/releases/tag/v1.1.0 extra")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn sanitizes_update_version_and_asset_path_components() {
+        assert!(validate_update_version("1.2.3").is_ok());
+        assert!(validate_update_version("../1.2.3").is_err());
+        assert!(validate_update_version("1.2.3/../../evil").is_err());
+        assert!(validate_update_version(r"1.2.3\..\evil").is_err());
+        assert!(validate_update_version("not-a-semver").is_err());
+
+        assert!(validate_update_path_component("dnsplane-v1.2.3-windows-x64.zip", "asset").is_ok());
+        assert!(validate_update_path_component("../evil.zip", "asset").is_err());
+        assert!(validate_update_path_component("dir/evil.zip", "asset").is_err());
+        assert!(validate_update_path_component(r"dir\evil.zip", "asset").is_err());
+        assert!(validate_update_path_component("C:evil.zip", "asset").is_err());
+        assert!(validate_update_path_component("", "asset").is_err());
     }
 
     #[test]
@@ -590,11 +707,14 @@ ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789 *./other-file.z
         {
             let f = File::create(&valid_zip).unwrap();
             let mut zw = zip::ZipWriter::new(f);
-            zw.start_file("dnsplane.exe", SimpleFileOptions::default()).unwrap();
+            zw.start_file("dnsplane.exe", SimpleFileOptions::default())
+                .unwrap();
             zw.write_all(b"MZ-fake-binary").unwrap();
-            zw.start_file("README.md", SimpleFileOptions::default()).unwrap();
+            zw.start_file("README.md", SimpleFileOptions::default())
+                .unwrap();
             zw.write_all(b"# DNSPlane").unwrap();
-            zw.start_file("ignored.txt", SimpleFileOptions::default()).unwrap();
+            zw.start_file("ignored.txt", SimpleFileOptions::default())
+                .unwrap();
             zw.write_all(b"ignore me").unwrap();
             zw.finish().unwrap();
         }
@@ -609,21 +729,28 @@ ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789 *./other-file.z
         {
             let f = File::create(&missing_exe_zip).unwrap();
             let mut zw = zip::ZipWriter::new(f);
-            zw.start_file("README.md", SimpleFileOptions::default()).unwrap();
+            zw.start_file("README.md", SimpleFileOptions::default())
+                .unwrap();
             zw.write_all(b"# Only readme").unwrap();
             zw.finish().unwrap();
         }
-        assert!(extract_verified_update_zip(&missing_exe_zip, &dir.path().join("staged-missing")).is_err());
+        assert!(
+            extract_verified_update_zip(&missing_exe_zip, &dir.path().join("staged-missing"))
+                .is_err()
+        );
 
         // 3. Archive with path traversal
         let traversal_zip = dir.path().join("traversal.zip");
         {
             let f = File::create(&traversal_zip).unwrap();
             let mut zw = zip::ZipWriter::new(f);
-            zw.start_file("../evil.exe", SimpleFileOptions::default()).unwrap();
+            zw.start_file("../evil.exe", SimpleFileOptions::default())
+                .unwrap();
             zw.write_all(b"evil").unwrap();
             zw.finish().unwrap();
         }
-        assert!(extract_verified_update_zip(&traversal_zip, &dir.path().join("staged-evil")).is_err());
+        assert!(
+            extract_verified_update_zip(&traversal_zip, &dir.path().join("staged-evil")).is_err()
+        );
     }
 }

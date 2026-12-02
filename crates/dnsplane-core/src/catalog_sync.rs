@@ -15,7 +15,10 @@ pub fn validate_remote_catalog(catalog: &ResolverCatalog) -> Result<()> {
         );
     }
     if catalog.resolvers.is_empty() || catalog.resolvers.len() > 250 {
-        bail!("invalid resolver count in remote catalog: {}", catalog.resolvers.len());
+        bail!(
+            "invalid resolver count in remote catalog: {}",
+            catalog.resolvers.len()
+        );
     }
     let mut ids = HashSet::new();
     for r in &catalog.resolvers {

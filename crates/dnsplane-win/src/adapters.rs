@@ -6,7 +6,8 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::windows::ffi::OsStringExt;
 use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_NO_DATA, NO_ERROR};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
-    GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_INCLUDE_PREFIX, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
+    GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_INCLUDE_PREFIX, GetAdaptersAddresses,
+    IP_ADAPTER_ADDRESSES_LH,
 };
 use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows_sys::Win32::Networking::WinSock::{
@@ -110,7 +111,9 @@ pub fn inspect_windows_version() -> WindowsVersionInfo {
         .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
     let (product_name, display_version, build_number) = match reg {
         Ok(k) => {
-            let prod: String = k.get_value("ProductName").unwrap_or_else(|_| "Windows".to_string());
+            let prod: String = k
+                .get_value("ProductName")
+                .unwrap_or_else(|_| "Windows".to_string());
             let disp: String = k
                 .get_value("DisplayVersion")
                 .or_else(|_| k.get_value("ReleaseId"))
@@ -139,7 +142,11 @@ pub fn inspect_windows_version() -> WindowsVersionInfo {
 }
 
 pub fn classify_adapter_should_ignore(name: &str, description: &str) -> bool {
-    let combined = format!("{} {}", name.to_ascii_lowercase(), description.to_ascii_lowercase());
+    let combined = format!(
+        "{} {}",
+        name.to_ascii_lowercase(),
+        description.to_ascii_lowercase()
+    );
     IGNORED_KEYWORDS.iter().any(|kw| combined.contains(kw))
 }
 
@@ -148,11 +155,18 @@ pub fn classify_adapter_is_vpn(name: &str, description: &str, if_type: u32) -> b
     if matches!(if_type, 23 | 53 | 131) {
         return true;
     }
-    let combined = format!("{} {}", name.to_ascii_lowercase(), description.to_ascii_lowercase());
+    let combined = format!(
+        "{} {}",
+        name.to_ascii_lowercase(),
+        description.to_ascii_lowercase()
+    );
     VPN_KEYWORDS.iter().any(|kw| combined.contains(kw))
 }
 
-pub fn detect_ipv6_leak(adapters: &[AdapterDnsSnapshot], doh_known_v6: &[String]) -> Ipv6LeakStatus {
+pub fn detect_ipv6_leak(
+    adapters: &[AdapterDnsSnapshot],
+    doh_known_v6: &[String],
+) -> Ipv6LeakStatus {
     let mut exposed = Vec::new();
     for a in adapters {
         for v6 in &a.ipv6_dns {
@@ -174,7 +188,8 @@ pub fn detect_ipv6_leak(adapters: &[AdapterDnsSnapshot], doh_known_v6: &[String]
             has_leak_risk: false,
             exposed_ipv6_dns: vec![],
             detail_en: "No unencrypted IPv6 DNS servers detected on active adapters.".to_string(),
-            detail_ru: "Незашифрованные IPv6 DNS-серверы на активных адаптерах не обнаружены.".to_string(),
+            detail_ru: "Незашифрованные IPv6 DNS-серверы на активных адаптерах не обнаружены."
+                .to_string(),
         }
     } else {
         Ipv6LeakStatus {
@@ -203,8 +218,16 @@ pub fn inspect_network_overview(doh_known_v6: &[String]) -> Result<NetworkOvervi
         if !a.is_vpn {
             return false;
         }
-        let low = format!("{} {}", a.name.to_ascii_lowercase(), a.description.to_ascii_lowercase());
-        low.contains("sing") || low.contains("tun") || low.contains("wintun") || low.contains("clash") || low.contains("hiddify")
+        let low = format!(
+            "{} {}",
+            a.name.to_ascii_lowercase(),
+            a.description.to_ascii_lowercase()
+        );
+        low.contains("sing")
+            || low.contains("tun")
+            || low.contains("wintun")
+            || low.contains("clash")
+            || low.contains("hiddify")
     });
     let ipv6_leak = detect_ipv6_leak(&adapters, doh_known_v6);
 
@@ -279,7 +302,8 @@ fn enumerate_active_adapters() -> Result<(Vec<AdapterDnsSnapshot>, Option<String
                         let sa = unsafe { &*dns.Address.lpSockaddr };
                         if sa.sa_family == AF_INET {
                             let sin = unsafe { &*(dns.Address.lpSockaddr as *const SOCKADDR_IN) };
-                            let ip = Ipv4Addr::from(u32::from_be(unsafe { sin.sin_addr.S_un.S_addr }));
+                            let ip =
+                                Ipv4Addr::from(u32::from_be(unsafe { sin.sin_addr.S_un.S_addr }));
                             ipv4_dns.push(ip.to_string());
                         } else if sa.sa_family == AF_INET6 {
                             let sin6 = unsafe { &*(dns.Address.lpSockaddr as *const SOCKADDR_IN6) };
@@ -301,8 +325,11 @@ fn enumerate_active_adapters() -> Result<(Vec<AdapterDnsSnapshot>, Option<String
                         if !gw.Address.lpSockaddr.is_null() {
                             let sa = unsafe { &*gw.Address.lpSockaddr };
                             if sa.sa_family == AF_INET {
-                                let sin = unsafe { &*(gw.Address.lpSockaddr as *const SOCKADDR_IN) };
-                                let ip = Ipv4Addr::from(u32::from_be(unsafe { sin.sin_addr.S_un.S_addr }));
+                                let sin =
+                                    unsafe { &*(gw.Address.lpSockaddr as *const SOCKADDR_IN) };
+                                let ip = Ipv4Addr::from(u32::from_be(unsafe {
+                                    sin.sin_addr.S_un.S_addr
+                                }));
                                 if !ip.is_unspecified() {
                                     default_gw_v4 = Some(ip.to_string());
                                     break;
@@ -324,7 +351,9 @@ fn enumerate_active_adapters() -> Result<(Vec<AdapterDnsSnapshot>, Option<String
                     is_vpn,
                     ipv4_dhcp,
                     ipv4_dns,
-                    ipv6_enabled: unsafe { a.Anonymous2.Flags } & windows_sys::Win32::NetworkManagement::IpHelper::IP_ADAPTER_IPV6_ENABLED != 0,
+                    ipv6_enabled: unsafe { a.Anonymous2.Flags }
+                        & windows_sys::Win32::NetworkManagement::IpHelper::IP_ADAPTER_IPV6_ENABLED
+                        != 0,
                     ipv6_dhcp,
                     ipv6_dns,
                     doh_flags,
@@ -336,7 +365,11 @@ fn enumerate_active_adapters() -> Result<(Vec<AdapterDnsSnapshot>, Option<String
     }
 
     // Sort VPN adapters first, then by interface index.
-    out.sort_by(|a, b| b.is_vpn.cmp(&a.is_vpn).then_with(|| a.interface_index.cmp(&b.interface_index)));
+    out.sort_by(|a, b| {
+        b.is_vpn
+            .cmp(&a.is_vpn)
+            .then_with(|| a.interface_index.cmp(&b.interface_index))
+    });
     Ok((out, default_gw_v4))
 }
 
@@ -397,14 +430,31 @@ mod tests {
 
     #[test]
     fn classifies_vpn_and_ignores_hypervisors() {
-        assert!(classify_adapter_should_ignore("vEthernet (WSL)", "Hyper-V Virtual Ethernet"));
-        assert!(classify_adapter_should_ignore("Ethernet 3", "VirtualBox Host-Only Ethernet"));
-        assert!(!classify_adapter_should_ignore("Ethernet", "Realtek PCIe GbE Family Controller"));
+        assert!(classify_adapter_should_ignore(
+            "vEthernet (WSL)",
+            "Hyper-V Virtual Ethernet"
+        ));
+        assert!(classify_adapter_should_ignore(
+            "Ethernet 3",
+            "VirtualBox Host-Only Ethernet"
+        ));
+        assert!(!classify_adapter_should_ignore(
+            "Ethernet",
+            "Realtek PCIe GbE Family Controller"
+        ));
 
         assert!(classify_adapter_is_vpn("wg0", "WireGuard Tunnel", 53));
-        assert!(classify_adapter_is_vpn("sing-tun", "Wintun Userspace Tunnel", 53));
+        assert!(classify_adapter_is_vpn(
+            "sing-tun",
+            "Wintun Userspace Tunnel",
+            53
+        ));
         assert!(classify_adapter_is_vpn("AmneziaVPN", "AmneziaWG Tunnel", 1));
-        assert!(!classify_adapter_is_vpn("Wi-Fi", "Intel(R) Wi-Fi 6E AX211", 71));
+        assert!(!classify_adapter_is_vpn(
+            "Wi-Fi",
+            "Intel(R) Wi-Fi 6E AX211",
+            71
+        ));
     }
 
     #[test]

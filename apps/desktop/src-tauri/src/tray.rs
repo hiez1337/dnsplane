@@ -41,7 +41,8 @@ pub fn cleanup_stale_dnsplane_tray_entries() {
             return;
         };
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-        let Ok(root) = hkcu.open_subkey_with_flags(r"Control Panel\NotifyIconSettings", KEY_READ | KEY_WRITE)
+        let Ok(root) =
+            hkcu.open_subkey_with_flags(r"Control Panel\NotifyIconSettings", KEY_READ | KEY_WRITE)
         else {
             return;
         };
@@ -224,7 +225,9 @@ fn force_windows_foreground(win: &tauri::WebviewWindow) {
         } else {
             GetWindowThreadProcessId(fg_hwnd, std::ptr::null_mut())
         };
-        let attached = current_tid != 0 && fg_tid != 0 && current_tid != fg_tid
+        let attached = current_tid != 0
+            && fg_tid != 0
+            && current_tid != fg_tid
             && AttachThreadInput(current_tid, fg_tid, 1) != 0;
         let _ = SetForegroundWindow(target_hwnd);
         if attached {

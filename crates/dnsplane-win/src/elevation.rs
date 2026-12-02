@@ -75,7 +75,10 @@ pub fn run_elevated_apply_plan<Req: Serialize, Res: for<'de> Deserialize<'de>>(
 
     if (ret as isize) <= 32 {
         let _ = fs::remove_file(&plan_path);
-        bail!("UAC elevation was cancelled or failed (ShellExecuteW code {})", ret as isize);
+        bail!(
+            "UAC elevation was cancelled or failed (ShellExecuteW code {})",
+            ret as isize
+        );
     }
 
     let deadline = Instant::now() + timeout;
@@ -113,7 +116,10 @@ pub fn open_https_url_in_browser(url: &str) -> Result<()> {
         )
     };
     if (ret as isize) <= 32 {
-        bail!("Could not open URL in default browser (ShellExecuteW code {})", ret as isize);
+        bail!(
+            "Could not open URL in default browser (ShellExecuteW code {})",
+            ret as isize
+        );
     }
     Ok(())
 }

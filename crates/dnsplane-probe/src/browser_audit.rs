@@ -15,7 +15,6 @@ pub enum BrowserDnsMode {
     AutomaticSecure,
     CustomSecure,
     PolicyEnforced,
-    NotInstalled,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -128,10 +127,12 @@ fn normalize_doh_policy_url(raw: &str) -> Result<String> {
         bail!("DoH URL cannot contain whitespace or control characters");
     }
     let for_parse = trimmed.replace("{?dns}", "");
-    let parsed = Url::parse(&for_parse)
-        .with_context(|| format!("Invalid DoH URL '{trimmed}'"))?;
+    let parsed = Url::parse(&for_parse).with_context(|| format!("Invalid DoH URL '{trimmed}'"))?;
     if parsed.scheme() != "https" {
-        bail!("Browser Secure DNS policy requires an https:// URL (got '{}')", parsed.scheme());
+        bail!(
+            "Browser Secure DNS policy requires an https:// URL (got '{}')",
+            parsed.scheme()
+        );
     }
     if parsed.host_str().is_none_or(|h| h.is_empty()) {
         bail!("DoH URL must contain a valid hostname");
@@ -139,19 +140,14 @@ fn normalize_doh_policy_url(raw: &str) -> Result<String> {
     Ok(trimmed.to_string())
 }
 
-/// Checks whether applying `action` for `browser_id` requires Windows Administrator privileges.
-/// On Windows, both `HKLM\Software\Policies` and `HKCU\Software\Policies` carry an
-/// Administrators/SYSTEM-only write ACL (standard users only have `ReadKey`), so managing
-/// browser DNS policies always requires elevation.
-pub fn browser_policy_requires_elevation(
-    browser_id: &str,
-    action: &BrowserPolicyAction,
-) -> Result<bool> {
+/// Validates that `browser_id` supports Windows Secure DNS policies and that any DoH URL is `https://`.
+/// On Windows, `HKLM\Software\Policies` and `HKCU\Software\Policies` always require elevation to modify.
+pub fn validate_browser_policy(browser_id: &str, action: &BrowserPolicyAction) -> Result<()> {
     let _spec = find_managed_browser(browser_id)?;
     if let BrowserPolicyAction::ApplyDoh { doh_url } = action {
         normalize_doh_policy_url(doh_url)?;
     }
-    Ok(true)
+    Ok(())
 }
 
 fn delete_value_if_present(key: &RegKey, name: &str) -> Result<()> {
@@ -299,12 +295,42 @@ pub fn audit_installed_browsers() -> Vec<BrowserDnsFinding> {
     let roaming_app_data = std::env::var("APPDATA").ok().map(PathBuf::from);
 
     let chromium_specs: &[(&str, &str, &str, &str)] = &[
-        ("chrome", "Google Chrome", r"Google\Chrome\User Data\Local State", r"Software\Policies\Google\Chrome"),
-        ("edge", "Microsoft Edge", r"Microsoft\Edge\User Data\Local State", r"Software\Policies\Microsoft\Edge"),
-        ("yandex", "Yandex Browser", r"Yandex\YandexBrowser\User Data\Local State", r"Software\Policies\YandexBrowser"),
-        ("brave", "Brave", r"BraveSoftware\Brave-Browser\User Data\Local State", r"Software\Policies\BraveSoftware\Brave"),
-        ("vivaldi", "Vivaldi", r"Vivaldi\User Data\Local State", r"Software\Policies\Vivaldi"),
-        ("chromium", "Chromium", r"Chromium\User Data\Local State", r"Software\Policies\Chromium"),
+        (
+            "chrome",
+            "Google Chrome",
+            r"Google\Chrome\User Data\Local State",
+            r"Software\Policies\Google\Chrome",
+        ),
+        (
+            "edge",
+            "Microsoft Edge",
+            r"Microsoft\Edge\User Data\Local State",
+            r"Software\Policies\Microsoft\Edge",
+        ),
+        (
+            "yandex",
+            "Yandex Browser",
+            r"Yandex\YandexBrowser\User Data\Local State",
+            r"Software\Policies\YandexBrowser",
+        ),
+        (
+            "brave",
+            "Brave",
+            r"BraveSoftware\Brave-Browser\User Data\Local State",
+            r"Software\Policies\BraveSoftware\Brave",
+        ),
+        (
+            "vivaldi",
+            "Vivaldi",
+            r"Vivaldi\User Data\Local State",
+            r"Software\Policies\Vivaldi",
+        ),
+        (
+            "chromium",
+            "Chromium",
+            r"Chromium\User Data\Local State",
+            r"Software\Policies\Chromium",
+        ),
     ];
 
     if let Some(ref local) = local_app_data {
@@ -315,8 +341,12 @@ pub fn audit_installed_browsers() -> Vec<BrowserDnsFinding> {
                 let (mode, bypass) = classify_chromium_mode(&mode_str);
                 let (detail_en, detail_ru) = match mode {
                     BrowserDnsMode::Disabled => (
-                        format!("Managed by Windows policy ({scope}): Secure DNS is OFF — follows Windows DNS / Split-DNS."),
-                        format!("Политика Windows ({scope}): Secure DNS выключен — браузер использует системный DNS / Split-DNS."),
+                        format!(
+                            "Managed by Windows policy ({scope}): Secure DNS is OFF — follows Windows DNS / Split-DNS."
+                        ),
+                        format!(
+                            "Политика Windows ({scope}): Secure DNS выключен — браузер использует системный DNS / Split-DNS."
+                        ),
                     ),
                     BrowserDnsMode::CustomSecure => (
                         format!(
@@ -337,7 +367,9 @@ pub fn audit_installed_browsers() -> Vec<BrowserDnsFinding> {
                         ),
                     ),
                     _ => (
-                        format!("Managed by Windows policy ({scope}): DnsOverHttpsMode={mode_str}."),
+                        format!(
+                            "Managed by Windows policy ({scope}): DnsOverHttpsMode={mode_str}."
+                        ),
                         format!("Задано политикой Windows ({scope}): DnsOverHttpsMode={mode_str}."),
                     ),
                 };
@@ -394,8 +426,12 @@ pub fn audit_installed_browsers() -> Vec<BrowserDnsFinding> {
                 )
             } else {
                 (
-                    format!("Managed by Windows policy ({scope}): Firefox DoH disabled — follows Windows DNS."),
-                    format!("Политика Windows ({scope}): DoH в Firefox выключен — используется системный DNS Windows."),
+                    format!(
+                        "Managed by Windows policy ({scope}): Firefox DoH disabled — follows Windows DNS."
+                    ),
+                    format!(
+                        "Политика Windows ({scope}): DoH в Firefox выключен — используется системный DNS Windows."
+                    ),
                 )
             };
             findings.push(BrowserDnsFinding {
@@ -626,8 +662,10 @@ pub fn parse_firefox_prefs_str(content: &str) -> BrowserDnsFinding {
             doh_template: trr_uri,
             policy_scope: None,
             can_manage_policy: true,
-            detail_en: "Firefox DoH (TRR mode 5) is explicitly OFF — follows Windows DNS.".to_string(),
-            detail_ru: "DoH в Firefox (TRR=5) отключён — используется системный DNS Windows.".to_string(),
+            detail_en: "Firefox DoH (TRR mode 5) is explicitly OFF — follows Windows DNS."
+                .to_string(),
+            detail_ru: "DoH в Firefox (TRR=5) отключён — используется системный DNS Windows."
+                .to_string(),
         },
         Some(2) | Some(3) => BrowserDnsFinding {
             browser_id: "firefox".to_string(),
@@ -684,7 +722,10 @@ mod tests {
         );
         assert_eq!(f1.mode, BrowserDnsMode::CustomSecure);
         assert!(f1.bypasses_system_dns);
-        assert_eq!(f1.doh_template.as_deref(), Some("https://dns.google/dns-query"));
+        assert_eq!(
+            f1.doh_template.as_deref(),
+            Some("https://dns.google/dns-query")
+        );
 
         let f2 = parse_chromium_local_state_str(
             "Microsoft Edge",
@@ -723,32 +764,27 @@ mod tests {
         assert!(find_managed_browser("opera").is_err());
         assert!(find_managed_browser("unknown-browser").is_err());
 
-        // Windows Software\Policies ACL requires Administrator elevation for both Chromium and Firefox.
+        // Windows Software\Policies validation accepts managed browsers and rejects unsupported ones.
+        assert!(validate_browser_policy("chrome", &BrowserPolicyAction::FollowSystemDns).is_ok());
         assert!(
-            browser_policy_requires_elevation("chrome", &BrowserPolicyAction::FollowSystemDns)
-                .unwrap()
-        );
-        assert!(
-            browser_policy_requires_elevation(
+            validate_browser_policy(
                 "yandex",
                 &BrowserPolicyAction::ApplyDoh {
                     doh_url: "https://dns.comss.one/dns-query".to_string()
                 }
             )
-            .unwrap()
+            .is_ok()
         );
-        assert!(
-            browser_policy_requires_elevation("firefox", &BrowserPolicyAction::ResetPolicy)
-                .unwrap()
-        );
-        assert!(
-            browser_policy_requires_elevation("opera", &BrowserPolicyAction::ResetPolicy).is_err()
-        );
+        assert!(validate_browser_policy("firefox", &BrowserPolicyAction::ResetPolicy).is_ok());
+        assert!(validate_browser_policy("opera", &BrowserPolicyAction::ResetPolicy).is_err());
     }
 
     #[test]
     fn chromium_policy_roundtrip_in_isolated_temp_regkey() {
-        let base = format!(r"Software\DNSPlane_UnitTest_{}_Chromium", std::process::id());
+        let base = format!(
+            r"Software\DNSPlane_UnitTest_{}_Chromium",
+            std::process::id()
+        );
         let _guard = TempRegKeyGuard {
             subkey: base.clone(),
         };
@@ -766,7 +802,10 @@ mod tests {
         )
         .unwrap();
         let key = hkcu.open_subkey(&subkey).unwrap();
-        assert_eq!(key.get_value::<String, _>("DnsOverHttpsMode").unwrap(), "secure");
+        assert_eq!(
+            key.get_value::<String, _>("DnsOverHttpsMode").unwrap(),
+            "secure"
+        );
         assert_eq!(
             key.get_value::<String, _>("DnsOverHttpsTemplates").unwrap(),
             "https://dns.comss.one/dns-query"
@@ -782,7 +821,10 @@ mod tests {
         )
         .unwrap();
         let key = hkcu.open_subkey(&subkey).unwrap();
-        assert_eq!(key.get_value::<String, _>("DnsOverHttpsMode").unwrap(), "off");
+        assert_eq!(
+            key.get_value::<String, _>("DnsOverHttpsMode").unwrap(),
+            "off"
+        );
         assert!(key.get_value::<String, _>("DnsOverHttpsTemplates").is_err());
         drop(key);
 
