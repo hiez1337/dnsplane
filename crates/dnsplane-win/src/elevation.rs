@@ -11,7 +11,7 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
+use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
 
 pub fn is_elevated() -> bool {
     unsafe {
@@ -95,4 +95,25 @@ pub fn run_elevated_apply_plan<Req: Serialize, Res: for<'de> Deserialize<'de>>(
     let _ = fs::remove_file(&plan_path);
     let _ = fs::remove_file(&result_path);
     bail!("elevated helper timed out waiting for result")
+}
+
+/// Opens a validated DNSPlane GitHub release/project URL in the user's default browser.
+pub fn open_https_url_in_browser(url: &str) -> Result<()> {
+    let validated = dnsplane_core::validate_release_url(url)?;
+    let verb_w = to_wide(OsStr::new("open"));
+    let file_w = to_wide(OsStr::new(&validated));
+    let ret = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb_w.as_ptr(),
+            file_w.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (ret as isize) <= 32 {
+        bail!("Could not open URL in default browser (ShellExecuteW code {})", ret as isize);
+    }
+    Ok(())
 }

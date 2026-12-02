@@ -7,6 +7,7 @@ import { Sidebar, type NavTab } from "./components/Sidebar";
 import { Topbar } from "./components/Topbar";
 import { CommandPalette } from "./components/CommandPalette";
 import { AddResolverModal } from "./components/AddResolverModal";
+import { ToastHost, type ToastAction, type ToastItem, type ToastKind } from "./components/ToastHost";
 import { OverviewView } from "./views/OverviewView";
 import { ResolversView } from "./views/ResolversView";
 import { SplitDnsView } from "./views/SplitDnsView";
@@ -25,6 +26,7 @@ import type {
   DeepProbeReport,
   FullStatusPayload,
   QueryLogPayload,
+  ReleaseUpdateInfo,
   ResolverCatalog,
   SplitDnsRule,
   UserBundle,
@@ -57,23 +59,41 @@ export const App: React.FC = () => {
   const [browserPolicyBusyId, setBrowserPolicyBusyId] = useState<string | null>(null);
   const [checkingCaptive, setCheckingCaptive] = useState(false);
   const [syncingCatalog, setSyncingCatalog] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<ReleaseUpdateInfo | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [dryRunPreview, setDryRunPreview] = useState<ApplyOutcome | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
-  const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastIdRef = useRef(1);
 
   const { theme, systemScheme, resolvedScheme, setTheme, toggleQuickTheme } = useTheme("dark");
 
-  const showToast = useCallback((kind: "ok" | "err", text: string) => {
-    setToast({ kind, text });
+  const showToast = useCallback((kind: ToastKind, text: string, action?: ToastAction) => {
+    const now = Date.now();
+    setToasts((prev) => {
+      const existing = prev.find((item) => item.kind === kind && item.text === text);
+      if (existing) {
+        return [
+          ...prev.filter((item) => item.id !== existing.id),
+          { ...existing, action, createdAt: now },
+        ].slice(-3);
+      }
+      const next: ToastItem = {
+        id: toastIdRef.current++,
+        kind,
+        text,
+        action,
+        createdAt: now,
+      };
+      return [...prev, next].slice(-3);
+    });
   }, []);
 
-  useEffect(() => {
-    if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), 4200);
-    return () => window.clearTimeout(id);
-  }, [toast]);
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
 
   const loadAll = useCallback(async () => {
     setRefreshing(true);
@@ -99,6 +119,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     void loadAll();
+    void api.checkAppUpdate().then(setUpdateInfo).catch(() => {});
   }, [loadAll]);
 
   // Global keyboard shortcuts: Ctrl+K (palette), Ctrl+Alt+A (theme toggle)
@@ -138,10 +159,10 @@ export const App: React.FC = () => {
         setActiveTab("overview");
       } else if (outcome.success) {
         setDryRunPreview(null);
-        showToast("ok", [`Applied ${id}`, ...outcome.warnings].join(" "));
+        showToast("ok", [`${t.toasts.appliedResolver}: ${id}`, ...outcome.warnings].join(" "));
         await loadAll();
       } else {
-        showToast("err", outcome.error ?? "Apply failed");
+        showToast("err", outcome.error ?? t.toasts.applyFailed);
       }
     } catch (err) {
       showToast("err", String(err));
@@ -155,10 +176,10 @@ export const App: React.FC = () => {
     try {
       const out = await api.panicReset(false);
       if (out.success) {
-        showToast("ok", "DHCP DNS restored & cache flushed");
+        showToast("ok", t.toasts.dhcpRestored);
         await loadAll();
       } else {
-        showToast("err", out.error ?? "Reset failed");
+        showToast("err", out.error ?? t.toasts.resetFailed);
       }
     } catch (err) {
       showToast("err", String(err));
@@ -172,10 +193,10 @@ export const App: React.FC = () => {
     try {
       if (status.captivePaused) {
         await api.resumeFromCaptivePause();
-        showToast("ok", "DNS profile resumed");
+        showToast("ok", t.toasts.captiveResumed);
       } else {
         await api.pauseForCaptivePortal(5);
-        showToast("ok", "Paused for Captive Portal (5 min)");
+        showToast("ok", t.toasts.captivePaused);
       }
       await loadAll();
     } catch (err) {
@@ -188,7 +209,7 @@ export const App: React.FC = () => {
     try {
       const res = await api.runAvailabilityCheck("auto", 3);
       setMatrix(res);
-      showToast("ok", `Probed ${res.results.length} resolvers in ${res.durationMs} ms`);
+      showToast("ok", `${t.toasts.probedAll}: ${res.results.length} (${res.durationMs} ms)`);
     } catch (err) {
       showToast("err", String(err));
     } finally {
@@ -213,19 +234,19 @@ export const App: React.FC = () => {
   const handleAddPersonal = async (input: AddPersonalResolverInput) => {
     const nextCatalog = await api.addPersonalResolver(input);
     setCatalog(nextCatalog);
-    showToast("ok", "Personal DoH resolver saved");
+    showToast("ok", t.toasts.personalSaved);
   };
 
   const handleDeleteCustom = async (id: string) => {
     const nextCatalog = await api.deleteCustomResolver(id);
     setCatalog(nextCatalog);
-    showToast("ok", "Custom resolver removed");
+    showToast("ok", t.toasts.customDeleted);
   };
 
   const handleInstallService = async () => {
     try {
       await api.installBackgroundService();
-      showToast("ok", "DNSPlaneService installed & running");
+      showToast("ok", t.toasts.serviceInstalled);
       await loadAll();
     } catch (err) {
       showToast("err", String(err));
@@ -235,7 +256,7 @@ export const App: React.FC = () => {
   const handleUninstallService = async () => {
     try {
       await api.uninstallBackgroundService();
-      showToast("ok", "DNSPlaneService uninstalled");
+      showToast("ok", t.toasts.serviceUninstalled);
       await loadAll();
     } catch (err) {
       showToast("err", String(err));
@@ -251,16 +272,36 @@ export const App: React.FC = () => {
     a.download = "dnsplane-config.json";
     a.click();
     URL.revokeObjectURL(url);
-    showToast("ok", "Exported dnsplane-config.json");
+    showToast("ok", t.toasts.configExported);
   };
 
   const handleImportBundle = async (bundle: UserBundle) => {
     try {
       await api.importUserConfig(bundle);
-      showToast("ok", "Configuration imported");
+      showToast("ok", t.toasts.configImported);
       await loadAll();
     } catch (err) {
       showToast("err", String(err));
+    }
+  };
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      const info = await api.checkAppUpdate();
+      setUpdateInfo(info);
+      if (info.hasUpdate) {
+        showToast("info", `${t.settings.updateAvailable}: v${info.latestVersion}`, {
+          label: t.settings.openRelease,
+          onClick: () => void api.openReleaseUrl(info.releaseUrl),
+        });
+      } else {
+        showToast("ok", `${t.settings.upToDate} (v${info.currentVersion})`);
+      }
+    } catch (err) {
+      showToast("err", `${t.settings.updateCheckFailed}: ${String(err)}`);
+    } finally {
+      setCheckingUpdate(false);
     }
   };
 
@@ -335,6 +376,7 @@ export const App: React.FC = () => {
         flaggedNrptCount={status?.nrpt.flaggedCount ?? 0}
         proxyRunning={Boolean(status?.proxyStats?.running)}
         activeResolverName={activeResolverName}
+        hasUpdate={Boolean(updateInfo?.hasUpdate)}
       />
 
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
@@ -415,12 +457,12 @@ export const App: React.FC = () => {
                 onSaveRules={async (next) => {
                   const saved = await api.saveSplitRules(next);
                   setRules(saved);
-                  showToast("ok", "Split-DNS rules saved");
+                  showToast("ok", t.toasts.splitRulesSaved);
                 }}
                 onStartProxy={async () => {
                   try {
                     await api.startSplitDnsProxy();
-                    showToast("ok", "Split-DNS proxy started");
+                    showToast("ok", t.toasts.splitProxyStarted);
                     await loadAll();
                   } catch (err) {
                     showToast("err", String(err));
@@ -428,7 +470,7 @@ export const App: React.FC = () => {
                 }}
                 onStopProxy={async () => {
                   await api.stopSplitDnsProxy();
-                  showToast("ok", "Split-DNS proxy stopped");
+                  showToast("ok", t.toasts.splitProxyStopped);
                   await loadAll();
                 }}
                 onToggleLogPause={async (paused) => {
@@ -504,7 +546,7 @@ export const App: React.FC = () => {
                   setBusyId("nrpt");
                   try {
                     const n = await api.cleanNrpt();
-                    showToast("ok", `Cleaned ${n} flagged NRPT rule(s)`);
+                    showToast("ok", `${t.toasts.nrptCleaned}: ${n}`);
                     await loadAll();
                   } catch (err) {
                     showToast("err", String(err));
@@ -516,7 +558,7 @@ export const App: React.FC = () => {
                   setBusyId(id);
                   try {
                     const outcome = await api.restoreBackup(id, restoreNrpt);
-                    showToast("ok", [`Restored backup ${id}`, ...outcome.warnings].join(" "));
+                    showToast("ok", [`${t.toasts.backupRestored} ${id}`, ...outcome.warnings].join(" "));
                     await loadAll();
                   } catch (err) {
                     showToast("err", String(err));
@@ -540,7 +582,7 @@ export const App: React.FC = () => {
                   try {
                     const next = await api.syncCatalog();
                     setCatalog(next);
-                    showToast("ok", `Catalog synced (${next.resolvers.length} resolvers)`);
+                    showToast("ok", `${t.toasts.catalogSynced} (${next.resolvers.length})`);
                   } catch (err) {
                     showToast("err", String(err));
                   } finally {
@@ -551,6 +593,10 @@ export const App: React.FC = () => {
                 onExportBundle={handleExportBundle}
                 onImportBundle={handleImportBundle}
                 onImportError={(msg) => showToast("err", msg)}
+                updateInfo={updateInfo}
+                checkingUpdate={checkingUpdate}
+                onCheckUpdate={handleCheckUpdate}
+                onOpenReleaseUrl={(url) => api.openReleaseUrl(url)}
               />
             )}
           </div>
@@ -576,21 +622,11 @@ export const App: React.FC = () => {
         t={t}
       />
 
-      {/* Quiet status toast */}
-      {toast && (
-        <div
-          role="status"
-          style={{
-            backgroundColor: toast.kind === "ok" ? "var(--surface-bg)" : "var(--error-bg)",
-            border: `1px solid ${toast.kind === "ok" ? "var(--border-strong)" : "var(--error)"}`,
-            color: toast.kind === "ok" ? "var(--text-primary)" : "var(--error)",
-            borderRadius: "var(--control-radius)",
-          }}
-          className="fixed bottom-4 right-4 px-3.5 py-2 text-[12.5px] shadow-lg z-50"
-        >
-          {toast.text}
-        </div>
-      )}
+      <ToastHost
+        toasts={toasts}
+        onDismiss={dismissToast}
+        dismissLabel={t.toasts.dismiss}
+      />
     </div>
   );
 };

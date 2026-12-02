@@ -3,12 +3,14 @@ import { Download, ExternalLink, RefreshCw, Upload } from "lucide-react";
 import type {
   AppSettings,
   Language,
+  ReleaseUpdateInfo,
   TargetMode,
   ThemeMode,
   UserBundle,
 } from "../types/ipc";
 import type { Messages } from "../i18n/messages";
 import { Select } from "../components/Select";
+import { Switch } from "../components/Switch";
 
 interface SettingsViewProps {
   t: Messages;
@@ -22,6 +24,10 @@ interface SettingsViewProps {
   onExportBundle: () => Promise<void>;
   onImportBundle: (bundle: UserBundle) => Promise<void>;
   onImportError?: (message: string) => void;
+  updateInfo: ReleaseUpdateInfo | null;
+  checkingUpdate: boolean;
+  onCheckUpdate: () => Promise<void>;
+  onOpenReleaseUrl: (url: string) => Promise<void>;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -36,6 +42,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onExportBundle,
   onImportBundle,
   onImportError,
+  updateInfo,
+  checkingUpdate,
+  onCheckUpdate,
+  onOpenReleaseUrl,
 }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -169,12 +179,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               desc: null,
             },
           ].map((opt) => (
-            <label key={opt.key} className="flex items-start gap-3 cursor-pointer">
-              <input
-                type="checkbox"
+            <div
+              key={opt.key}
+              onClick={() => void onUpdateSettings({ [opt.key]: !settings[opt.key] })}
+              className="flex items-start gap-3 cursor-pointer select-none"
+            >
+              <Switch
                 checked={settings[opt.key]}
-                onChange={(e) => void onUpdateSettings({ [opt.key]: e.target.checked })}
-                className="mt-0.5 w-4 h-4 accent-[var(--accent)] cursor-pointer"
+                onChange={(next) => void onUpdateSettings({ [opt.key]: next })}
+                ariaLabel={opt.label}
+                className="mt-0.5"
               />
               <div>
                 <div className="text-[13px] font-medium">{opt.label}</div>
@@ -184,7 +198,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 )}
               </div>
-            </label>
+            </div>
           ))}
         </div>
       </section>
@@ -223,14 +237,61 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
-      {/* About & Attribution */}
-      <section className="dp-card p-5 space-y-2">
-        <div className="flex items-center justify-between">
+      {/* About & Updates */}
+      <section className="dp-card p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-[13.5px] font-semibold m-0">{t.settings.aboutTitle}</h2>
-          <span className="mono text-[11.5px]" style={{ color: "var(--text-muted)" }}>
-            v1.0.4 · MIT License
-          </span>
+          <div className="flex items-center gap-2.5">
+            <span className="mono text-[11.5px]" style={{ color: "var(--text-muted)" }}>
+              v1.1.0 · MIT License
+            </span>
+            <button
+              type="button"
+              disabled={checkingUpdate}
+              onClick={() => void onCheckUpdate()}
+              className="dp-btn h-7.5 px-2.5 text-[12px]"
+            >
+              <RefreshCw size={12} className={checkingUpdate ? "animate-spin" : ""} />
+              {checkingUpdate ? t.settings.checkingUpdates : t.settings.checkUpdates}
+            </button>
+          </div>
         </div>
+        {updateInfo && (
+          <div
+            className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-[12px]"
+            style={{
+              backgroundColor: updateInfo.hasUpdate ? "var(--info-bg)" : "var(--success-bg)",
+              color: updateInfo.hasUpdate ? "var(--info)" : "var(--success)",
+              borderRadius: "var(--control-radius)",
+            }}
+          >
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="font-semibold">
+                {updateInfo.hasUpdate
+                  ? `${t.settings.updateAvailable}: v${updateInfo.latestVersion}`
+                  : `${t.settings.upToDate} (v${updateInfo.currentVersion})`}
+              </div>
+              {updateInfo.hasUpdate && updateInfo.notesExcerpt && (
+                <div
+                  style={{ color: "var(--text-secondary)" }}
+                  className="text-[11.5px] line-clamp-2"
+                >
+                  {updateInfo.notesExcerpt}
+                </div>
+              )}
+            </div>
+            {updateInfo.hasUpdate && (
+              <button
+                type="button"
+                onClick={() => void onOpenReleaseUrl(updateInfo.releaseUrl)}
+                className="dp-btn dp-btn-primary h-7 px-2.5 text-[11.5px] shrink-0"
+              >
+                <ExternalLink size={11} />
+                {t.settings.openRelease}
+              </button>
+            )}
+          </div>
+        )}
         <p style={{ color: "var(--text-secondary)" }} className="text-[12.5px] m-0">
           {t.settings.aboutDesc}
         </p>

@@ -67,6 +67,24 @@ export interface SplitDnsRule {
   builtin: boolean;
 }
 
+export interface WindowBounds {
+  width: number;
+  height: number;
+  x?: number | null;
+  y?: number | null;
+  maximized: boolean;
+}
+
+export interface ReleaseUpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseUrl: string;
+  publishedAt?: string | null;
+  notesExcerpt?: string | null;
+  assetUrl?: string | null;
+}
+
 export interface AppSettings {
   mode: AppMode;
   theme: ThemeMode;
@@ -82,6 +100,7 @@ export interface AppSettings {
   autoWatchNetwork: boolean;
   catalogUrl: string;
   favoriteResolverIds: string[];
+  windowBounds?: WindowBounds | null;
 }
 
 export interface UserBundle {

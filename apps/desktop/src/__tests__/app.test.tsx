@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MESSAGES } from "../i18n/messages";
 import { KNOWN_ICON_IDS, ProviderIcon } from "../components/ProviderIcon";
+import { ToastHost } from "../components/ToastHost";
 import { App } from "../App";
 import { api } from "../lib/tauriApi";
 
@@ -350,5 +351,84 @@ describe("DNSPlane Desktop Frontend", () => {
       expect(within(main).queryByText("Политика: HKLM")).toBeNull();
       expect(within(main).getAllByText("Настройки браузера").length).toBe(3);
     });
+  });
+
+  it("toggles Settings switches, checks for GitHub updates, and handles ToastHost queue", async () => {
+    const updateSpy = vi.spyOn(api, "checkAppUpdate").mockResolvedValueOnce({
+      currentVersion: "1.1.0",
+      latestVersion: "1.1.0",
+      hasUpdate: false,
+      releaseUrl: "https://github.com/hiez1337/dnsplane/releases/latest",
+      publishedAt: null,
+      notesExcerpt: null,
+      assetUrl: null,
+    });
+
+    render(<App />);
+    await screen.findByText("Сетевой статус");
+
+    fireEvent.click(screen.getByRole("button", { name: "Настройки" }));
+    const main = screen.getByRole("main");
+
+    // Verify Switch replaces native checkboxes and toggles aria-checked cleanly
+    const traySwitch = within(main).getByRole("switch", {
+      name: "Сворачивать в трей при закрытии окна",
+    });
+    expect(traySwitch.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(traySwitch);
+    await waitFor(() => {
+      expect(traySwitch.getAttribute("aria-checked")).toBe("false");
+    });
+
+    // Check for updates -> shows update available badge in Settings and NEW pill in sidebar
+    updateSpy.mockResolvedValueOnce({
+      currentVersion: "1.1.0",
+      latestVersion: "1.2.0",
+      hasUpdate: true,
+      releaseUrl: "https://github.com/hiez1337/dnsplane/releases/tag/v1.2.0",
+      publishedAt: "2026-12-02T03:00:00Z",
+      notesExcerpt: "Улучшенное автообновление",
+      assetUrl: "https://github.com/hiez1337/dnsplane/releases/download/v1.2.0/dnsplane-v1.2.0-windows-x64.zip",
+    });
+    const openSpy = vi.spyOn(api, "openReleaseUrl").mockResolvedValueOnce();
+
+    fireEvent.click(within(main).getByRole("button", { name: "Проверить обновления" }));
+    await waitFor(() => {
+      expect(within(main).getByText("Вышла версия: v1.2.0")).toBeTruthy();
+      expect(screen.getByText("NEW")).toBeTruthy();
+    });
+
+    fireEvent.click(within(main).getByRole("button", { name: "Открыть релиз" }));
+    expect(openSpy).toHaveBeenCalledWith(
+      "https://github.com/hiez1337/dnsplane/releases/tag/v1.2.0"
+    );
+
+    // Direct ToastHost stack & action/dismiss verification
+    cleanup();
+    const onDismiss = vi.fn();
+    const onAction = vi.fn();
+    render(
+      <ToastHost
+        dismissLabel="Закрыть"
+        onDismiss={onDismiss}
+        toasts={[
+          { id: 1, kind: "ok", text: "Первый тост", createdAt: 1 },
+          {
+            id: 2,
+            kind: "err",
+            text: "Ошибка сети",
+            action: { label: "Повторить", onClick: onAction },
+            createdAt: 2,
+          },
+        ]}
+      />
+    );
+    expect(screen.getByRole("status").textContent).toContain("Первый тост");
+    expect(screen.getByRole("alert").textContent).toContain("Ошибка сети");
+    fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    expect(onAction).toHaveBeenCalledTimes(1);
+    expect(onDismiss).toHaveBeenCalledWith(2);
+    fireEvent.click(screen.getAllByRole("button", { name: "Закрыть" })[0]);
+    expect(onDismiss).toHaveBeenCalledWith(1);
   });
 });

@@ -59,7 +59,7 @@
   --topbar-height: 52px;
   --sidebar-width: 236px;
 
-  --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Inter Variable", "Inter", "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
 }
 
@@ -370,6 +370,100 @@
     background: var(--surface-bg);
     border: 1px solid var(--border-subtle);
     border-radius: var(--control-radius);
+  }
+
+  .dp-switch {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    width: 34px;
+    height: 20px;
+    padding: 2px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-elevated);
+    cursor: pointer;
+    transition: background-color 150ms ease, border-color 150ms ease, opacity 120ms ease;
+  }
+
+  .dp-switch[data-size="sm"] {
+    width: 28px;
+    height: 16px;
+  }
+
+  .dp-switch[data-checked="true"] {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+
+  .dp-switch:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .dp-switch-thumb {
+    display: block;
+    width: 14px;
+    height: 14px;
+    border-radius: 999px;
+    background: var(--text-muted);
+    transition: transform 150ms ease, background-color 150ms ease;
+    pointer-events: none;
+  }
+
+  .dp-switch[data-size="sm"] .dp-switch-thumb {
+    width: 10px;
+    height: 10px;
+  }
+
+  .dp-switch[data-checked="true"] .dp-switch-thumb {
+    transform: translateX(14px);
+    background: var(--accent-fg);
+  }
+
+  .dp-switch[data-size="sm"][data-checked="true"] .dp-switch-thumb {
+    transform: translateX(12px);
+  }
+
+  .dp-toast-stack {
+    position: fixed;
+    bottom: 16px;
+    right: 16px;
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: min(360px, calc(100vw - 2rem));
+    pointer-events: none;
+  }
+
+  .dp-toast {
+    pointer-events: auto;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: var(--control-radius);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-bg);
+    color: var(--text-primary);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+    font-size: 12.5px;
+    line-height: 1.4;
+  }
+
+  .dp-toast[data-kind="err"] {
+    background: var(--error-bg);
+    border-color: color-mix(in srgb, var(--error) 55%, transparent);
+    color: var(--error);
+  }
+
+  .dp-toast[data-kind="info"] {
+    background: var(--info-bg);
+    border-color: color-mix(in srgb, var(--info) 45%, transparent);
+    color: var(--info);
   }
 }
 

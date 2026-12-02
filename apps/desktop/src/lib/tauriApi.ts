@@ -12,6 +12,7 @@ import type {
   FullStatusPayload,
   ProbeGoal,
   QueryLogPayload,
+  ReleaseUpdateInfo,
   ResolverCatalog,
   ServiceInstallStatus,
   SplitDnsRule,
@@ -770,5 +771,23 @@ export const api = {
     if (isTauriRuntime()) return invoke("import_user_config", { bundle });
     mockSettings = { ...bundle.settings };
     mockRules = [...bundle.splitRules];
+  },
+
+  checkAppUpdate: async (): Promise<ReleaseUpdateInfo> => {
+    if (isTauriRuntime()) return invoke("check_app_update");
+    return {
+      currentVersion: "1.1.0",
+      latestVersion: "1.1.0",
+      hasUpdate: false,
+      releaseUrl: "https://github.com/hiez1337/dnsplane/releases/latest",
+      publishedAt: null,
+      notesExcerpt: null,
+      assetUrl: null,
+    };
+  },
+
+  openReleaseUrl: async (url: string): Promise<void> => {
+    if (isTauriRuntime()) return invoke("open_release_url", { url });
+    window.open(url, "_blank", "noopener,noreferrer");
   },
 };

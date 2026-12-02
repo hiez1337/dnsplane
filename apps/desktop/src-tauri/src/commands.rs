@@ -4,6 +4,7 @@ use dnsplane_core::model::{
     AppSettings, BackupSnapshot, ResolverCatalog, ResolverCategory, SplitDnsRule, TargetMode,
     UserBundle,
 };
+use dnsplane_core::update_check::{ReleaseUpdateInfo, check_github_release};
 use dnsplane_core::personal_doh::{PersonalProvider, build_personal_resolver};
 use dnsplane_core::store::ConfigStore;
 use dnsplane_probe::{
@@ -16,8 +17,8 @@ use dnsplane_win::{
     ApplyOutcome, ApplyRequest, DohStatusSummary, NetworkOverview, NrptAuditReport, ServiceCommand,
     ServiceInstallStatus, ServiceResponse, audit_nrpt_rules, clean_flagged_nrpt_rules,
     execute_apply_request, execute_panic_reset, inspect_doh_summary, inspect_network_overview,
-    install_service, is_elevated, is_service_pipe_reachable, query_service_status,
-    run_elevated_apply_plan, send_service_command, uninstall_service,
+    install_service, is_elevated, is_service_pipe_reachable, open_https_url_in_browser,
+    query_service_status, run_elevated_apply_plan, send_service_command, uninstall_service,
 };
 use tokio::sync::Mutex;
 use serde::{Deserialize, Serialize};
@@ -594,4 +595,16 @@ pub fn export_user_config(state: State<'_, AppState>) -> UserBundle {
 #[tauri::command]
 pub fn import_user_config(state: State<'_, AppState>, bundle: UserBundle) -> Result<(), String> {
     state.store.import_bundle(&bundle).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn check_app_update() -> Result<ReleaseUpdateInfo, String> {
+    check_github_release(env!("CARGO_PKG_VERSION"))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn open_release_url(url: String) -> Result<(), String> {
+    open_https_url_in_browser(&url).map_err(|e| e.to_string())
 }

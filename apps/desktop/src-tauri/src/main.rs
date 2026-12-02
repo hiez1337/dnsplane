@@ -7,10 +7,11 @@ mod tray;
 use clap::Parser;
 use cli::{Cli, run_cli_command, run_internal_apply};
 use commands::AppState;
+use dnsplane_core::model::WindowBounds;
 use dnsplane_core::store::ConfigStore;
 use tokio::sync::Mutex;
 use std::sync::Arc;
-use tauri::{Emitter, Manager, WindowEvent};
+use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WindowEvent};
 
 fn attach_parent_console_if_needed() {
     #[cfg(windows)]
@@ -25,6 +26,113 @@ fn attach_parent_console_if_needed() {
             let _ = AttachConsole(ATTACH_PARENT_PROCESS);
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MonitorRect {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
+fn bounds_is_on_any_monitor(
+    x: i32,
+    y: i32,
+    width: u32,
+    _height: u32,
+    monitors: &[MonitorRect],
+) -> bool {
+    if x < -10_000 || y < -10_000 {
+        return false;
+    }
+    let w = i64::from(width.max(1));
+    let right = i64::from(x) + w;
+    monitors.iter().any(|m| {
+        if m.width <= 0 || m.height <= 0 {
+            return false;
+        }
+        let m_right = i64::from(m.x) + i64::from(m.width);
+        let horiz_overlap = right.min(m_right) - i64::from(x).max(i64::from(m.x));
+        let titlebar_visible = y >= m.y - 16 && y <= m.y + m.height - 48;
+        horiz_overlap >= 80 && titlebar_visible
+    })
+}
+
+fn restore_main_window_bounds(win: &tauri::WebviewWindow, bounds: &WindowBounds) {
+    if bounds.width >= 900 && bounds.height >= 600 {
+        let _ = win.set_size(PhysicalSize::new(bounds.width, bounds.height));
+    }
+    let monitors: Vec<MonitorRect> = win
+        .available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|m| {
+            let pos = m.position();
+            let size = m.size();
+            MonitorRect {
+                x: pos.x,
+                y: pos.y,
+                width: size.width as i32,
+                height: size.height as i32,
+            }
+        })
+        .collect();
+
+    if let (Some(x), Some(y)) = (bounds.x, bounds.y)
+        && bounds_is_on_any_monitor(x, y, bounds.width, bounds.height, &monitors)
+    {
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+    } else {
+        let _ = win.center();
+    }
+
+    if bounds.maximized {
+        let _ = win.maximize();
+    }
+}
+
+pub fn save_main_window_bounds(app: &tauri::AppHandle) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    if win.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let maximized = win.is_maximized().unwrap_or(false);
+    let Ok(size) = win.outer_size() else {
+        return;
+    };
+    let Ok(pos) = win.outer_position() else {
+        return;
+    };
+    if pos.x < -10_000 || pos.y < -10_000 || size.width < 400 || size.height < 300 {
+        return;
+    }
+
+    let state = app.state::<AppState>();
+    let mut settings = state.store.load_settings();
+    if let Some(prev) = settings.window_bounds.as_ref()
+        && maximized
+    {
+        // Preserve previous unmaximized size/position when closing from a maximized state.
+        settings.window_bounds = Some(WindowBounds {
+            width: prev.width,
+            height: prev.height,
+            x: prev.x,
+            y: prev.y,
+            maximized: true,
+        });
+    } else {
+        settings.window_bounds = Some(WindowBounds {
+            width: size.width,
+            height: size.height,
+            x: Some(pos.x),
+            y: Some(pos.y),
+            maximized,
+        });
+    }
+    let _ = state.store.save_settings(&settings);
 }
 
 fn main() {
@@ -65,14 +173,23 @@ fn main() {
 
     let store = ConfigStore::new(ConfigStore::default_app_dir())
         .unwrap_or_else(|_| ConfigStore::new(std::env::temp_dir().join("DNSPlane")).expect("temp store"));
+    let initial_bounds = store.load_settings().window_bounds.clone();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            tray::reveal_main_window(app);
+        }))
         .manage(AppState {
             store,
             captive_pause: Arc::new(Mutex::new(None)),
             save_rules_lock: Mutex::new(()),
         })
-        .setup(|app| {
+        .setup(move |app| {
+            if let Some(win) = app.get_webview_window("main")
+                && let Some(ref bounds) = initial_bounds
+            {
+                restore_main_window_bounds(&win, bounds);
+            }
             let _ = tray::setup_tray(app.handle());
 
             // Start zero-CPU push Windows network interface watcher
@@ -90,7 +207,9 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                let state = window.app_handle().state::<AppState>();
+                let app = window.app_handle();
+                save_main_window_bounds(app);
+                let state = app.state::<AppState>();
                 if state.store.load_settings().close_to_tray {
                     api.prevent_close();
                     let _ = window.hide();
@@ -127,7 +246,39 @@ fn main() {
             commands::uninstall_background_service,
             commands::export_user_config,
             commands::import_user_config,
+            commands::check_app_update,
+            commands::open_release_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running DNSPlane");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_window_bounds_against_available_monitors() {
+        let monitors = vec![
+            MonitorRect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+            MonitorRect {
+                x: 1920,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+        ];
+
+        assert!(bounds_is_on_any_monitor(120, 80, 1220, 780, &monitors));
+        assert!(bounds_is_on_any_monitor(2100, 100, 1220, 780, &monitors));
+        // Reject Windows minimized sentinel (-32000, -32000) and disconnected monitor bounds
+        assert!(!bounds_is_on_any_monitor(-32_000, -32_000, 1220, 780, &monitors));
+        assert!(!bounds_is_on_any_monitor(4200, 100, 1220, 780, &monitors));
+        assert!(!bounds_is_on_any_monitor(100, 1060, 1220, 780, &monitors));
+    }
 }

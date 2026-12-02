@@ -27,6 +27,7 @@ interface SidebarProps {
   flaggedNrptCount: number;
   proxyRunning: boolean;
   activeResolverName: string | null;
+  hasUpdate?: boolean;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -38,6 +39,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   flaggedNrptCount,
   proxyRunning,
   activeResolverName,
+  hasUpdate = false,
 }) => {
   const items: Array<{
     id: NavTab;
@@ -63,12 +65,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
       badge: flaggedNrptCount > 0 ? flaggedNrptCount : undefined,
       badgeTone: "warn",
     },
-    { id: "settings", label: t.nav.settings, icon: <Settings size={15} /> },
+    {
+      id: "settings",
+      label: t.nav.settings,
+      icon: <Settings size={15} />,
+      badge: hasUpdate ? "NEW" : undefined,
+      badgeTone: "ok",
+    },
   ];
 
   return (
     <aside className="dp-sidebar" data-compact={compact}>
-      <div className="dp-brand dp-titlebar-drag" data-tauri-drag-region>
+      <div className="dp-brand" data-tauri-drag-region>
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <rect
             x="1.5"

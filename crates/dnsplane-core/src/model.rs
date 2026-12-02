@@ -131,6 +131,19 @@ pub enum TargetMode {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WindowBounds {
+    pub width: u32,
+    pub height: u32,
+    #[serde(default)]
+    pub x: Option<i32>,
+    #[serde(default)]
+    pub y: Option<i32>,
+    #[serde(default)]
+    pub maximized: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub mode: AppMode,
     pub theme: ThemeMode,
@@ -146,6 +159,8 @@ pub struct AppSettings {
     pub auto_watch_network: bool,
     pub catalog_url: String,
     pub favorite_resolver_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_bounds: Option<WindowBounds>,
 }
 
 impl Default for AppSettings {
@@ -170,6 +185,7 @@ impl Default for AppSettings {
                 "magicdns".to_string(),
                 "adguard-default".to_string(),
             ],
+            window_bounds: None,
         }
     }
 }

@@ -224,6 +224,34 @@ export interface Messages {
     aboutTitle: string;
     aboutDesc: string;
     aboutAttribution: string;
+    checkUpdates: string;
+    checkingUpdates: string;
+    upToDate: string;
+    updateAvailable: string;
+    openRelease: string;
+    updateCheckFailed: string;
+  };
+  toasts: {
+    appliedResolver: string;
+    applyFailed: string;
+    dhcpRestored: string;
+    resetFailed: string;
+    captiveResumed: string;
+    captivePaused: string;
+    probedAll: string;
+    personalSaved: string;
+    customDeleted: string;
+    serviceInstalled: string;
+    serviceUninstalled: string;
+    configExported: string;
+    configImported: string;
+    splitRulesSaved: string;
+    splitProxyStarted: string;
+    splitProxyStopped: string;
+    nrptCleaned: string;
+    backupRestored: string;
+    catalogSynced: string;
+    dismiss: string;
   };
   categories: Record<ResolverCategory, string>;
   trust: Record<TrustTier, string>;
@@ -462,6 +490,34 @@ export const MESSAGES: Record<Language, Messages> = {
       aboutTitle: "О программе DNSPlane",
       aboutDesc: "Открытый Windows-менеджер зашифрованного DNS, DoH (IPv4+IPv6) и Split-DNS на Rust и Tauri v2.",
       aboutAttribution: "Монохромный стиль интерфейса вдохновлён T3 Code (github.com/pingdotgg/t3code). DNSPlane — независимый проект с открытым исходным кодом, не связанный с Ping Labs.",
+      checkUpdates: "Проверить обновления",
+      checkingUpdates: "Проверка...",
+      upToDate: "Установлена последняя версия",
+      updateAvailable: "Вышла версия",
+      openRelease: "Открыть релиз",
+      updateCheckFailed: "Не удалось проверить обновления",
+    },
+    toasts: {
+      appliedResolver: "Включён профиль",
+      applyFailed: "Не удалось применить настройки",
+      dhcpRestored: "Системный DHCP восстановлен, кэш DNS очищен",
+      resetFailed: "Не удалось сбросить DNS",
+      captiveResumed: "Профиль DNS возвращён",
+      captivePaused: "Пауза для Wi-Fi на 5 минут включена",
+      probedAll: "Проверено серверов",
+      personalSaved: "Личный DoH сохранён",
+      customDeleted: "Свой профиль удалён",
+      serviceInstalled: "Служба DNSPlaneService установлена и запущена",
+      serviceUninstalled: "Служба DNSPlaneService удалена",
+      configExported: "Настройки сохранены в dnsplane-config.json",
+      configImported: "Настройки загружены",
+      splitRulesSaved: "Правила Split-DNS сохранены",
+      splitProxyStarted: "Split-DNS прокси запущен",
+      splitProxyStopped: "Split-DNS прокси остановлен",
+      nrptCleaned: "Удалено проблемных правил NRPT",
+      backupRestored: "Восстановлен бэкап",
+      catalogSynced: "Каталог обновлён",
+      dismiss: "Закрыть",
     },
     categories: {
       "ai-access": "AI и Dev (РФ)",
@@ -710,6 +766,34 @@ export const MESSAGES: Record<Language, Messages> = {
       aboutTitle: "About DNSPlane",
       aboutDesc: "Open-source Windows encrypted DNS, IPv4+IPv6 DoH, and Split-DNS manager built in Rust & Tauri v2.",
       aboutAttribution: "Monochrome UI aesthetic inspired by T3 Code (github.com/pingdotgg/t3code). DNSPlane is an independent open-source project and is not affiliated with Ping Labs.",
+      checkUpdates: "Check for updates",
+      checkingUpdates: "Checking...",
+      upToDate: "You are on the latest version",
+      updateAvailable: "Update available",
+      openRelease: "Open release",
+      updateCheckFailed: "Could not check for updates",
+    },
+    toasts: {
+      appliedResolver: "Applied profile",
+      applyFailed: "Apply failed",
+      dhcpRestored: "DHCP DNS restored & cache flushed",
+      resetFailed: "Reset failed",
+      captiveResumed: "DNS profile resumed",
+      captivePaused: "Paused for Captive Portal (5 min)",
+      probedAll: "Probed resolvers",
+      personalSaved: "Personal DoH resolver saved",
+      customDeleted: "Custom resolver removed",
+      serviceInstalled: "DNSPlaneService installed & running",
+      serviceUninstalled: "DNSPlaneService uninstalled",
+      configExported: "Exported dnsplane-config.json",
+      configImported: "Configuration imported",
+      splitRulesSaved: "Split-DNS rules saved",
+      splitProxyStarted: "Split-DNS proxy started",
+      splitProxyStopped: "Split-DNS proxy stopped",
+      nrptCleaned: "Cleaned flagged NRPT rule(s)",
+      backupRestored: "Restored backup",
+      catalogSynced: "Catalog synced",
+      dismiss: "Close",
     },
     categories: {
       "ai-access": "AI & Dev (RF)",

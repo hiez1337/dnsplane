@@ -13,7 +13,7 @@ pub use adapters::{
     inspect_windows_version,
 };
 pub use doh::{DohStatusSummary, flush_dns_cache, inspect_doh_summary};
-pub use elevation::{is_elevated, run_elevated_apply_plan};
+pub use elevation::{is_elevated, open_https_url_in_browser, run_elevated_apply_plan};
 pub use nrpt::{NrptAuditReport, audit_nrpt_rules, clean_flagged_nrpt_rules, restore_nrpt_rules};
 pub use pipe_ipc::{PIPE_NAME, ServiceCommand, ServiceResponse, is_service_pipe_reachable, send_service_command};
 pub use service::{SERVICE_NAME, ServiceInstallStatus, install_service, query_service_status, run_windows_service, uninstall_service};

@@ -16,6 +16,7 @@ import type {
 } from "../types/ipc";
 import type { Messages } from "../i18n/messages";
 import { Select } from "../components/Select";
+import { Switch } from "../components/Switch";
 
 interface SplitDnsViewProps {
   t: Messages;
@@ -239,12 +240,11 @@ export const SplitDnsView: React.FC<SplitDnsViewProps> = ({
             <div key={rule.id} className="dp-card p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 flex-1 min-w-52">
-                  <input
-                    type="checkbox"
+                  <Switch
+                    size="sm"
                     checked={rule.enabled}
-                    onChange={(e) => updateRule(idx, { enabled: e.target.checked })}
-                    aria-label={rule.name}
-                    className="w-4 h-4 accent-[var(--accent)] cursor-pointer"
+                    onChange={(next) => updateRule(idx, { enabled: next })}
+                    ariaLabel={rule.name}
                   />
                   <input
                     value={rule.name}
@@ -262,25 +262,31 @@ export const SplitDnsView: React.FC<SplitDnsViewProps> = ({
                     className="h-8 w-48 text-[12px]"
                   />
 
-                  <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)] cursor-pointer px-2">
-                    <input
-                      type="checkbox"
+                  <div
+                    onClick={() => updateRule(idx, { blockAaaa: !rule.blockAaaa })}
+                    className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)] cursor-pointer px-2 select-none"
+                  >
+                    <Switch
+                      size="sm"
                       checked={rule.blockAaaa}
-                      onChange={(e) => updateRule(idx, { blockAaaa: e.target.checked })}
-                      className="accent-[var(--accent)]"
+                      onChange={(next) => updateRule(idx, { blockAaaa: next })}
+                      ariaLabel={`${rule.name}: ${t.splitDns.blockAaaa}`}
                     />
-                    {t.splitDns.blockAaaa}
-                  </label>
+                    <span>{t.splitDns.blockAaaa}</span>
+                  </div>
 
-                  <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)] cursor-pointer px-2">
-                    <input
-                      type="checkbox"
+                  <div
+                    onClick={() => updateRule(idx, { stripHttpsSvcb: !rule.stripHttpsSvcb })}
+                    className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)] cursor-pointer px-2 select-none"
+                  >
+                    <Switch
+                      size="sm"
                       checked={rule.stripHttpsSvcb}
-                      onChange={(e) => updateRule(idx, { stripHttpsSvcb: e.target.checked })}
-                      className="accent-[var(--accent)]"
+                      onChange={(next) => updateRule(idx, { stripHttpsSvcb: next })}
+                      ariaLabel={`${rule.name}: ${t.splitDns.stripQuic}`}
                     />
-                    {t.splitDns.stripQuic}
-                  </label>
+                    <span>{t.splitDns.stripQuic}</span>
+                  </div>
 
                   {!rule.builtin && (
                     <button

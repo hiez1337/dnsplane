@@ -36,6 +36,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 let _ = app.emit("tray-action", "panic-reset");
             }
             "quit" => {
+                crate::save_main_window_bounds(app);
                 app.exit(0);
             }
             _ => {}
@@ -55,10 +56,48 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-fn reveal_main_window(app: &AppHandle) {
+pub fn reveal_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
-        let _ = win.show();
         let _ = win.unminimize();
+        let _ = win.show();
         let _ = win.set_focus();
+        #[cfg(windows)]
+        force_windows_foreground(&win);
+    }
+}
+
+#[cfg(windows)]
+fn force_windows_foreground(win: &tauri::WebviewWindow) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
+    };
+
+    let Ok(raw_hwnd) = win.hwnd() else {
+        return;
+    };
+    let target_hwnd: HWND = raw_hwnd.0.cast();
+    if target_hwnd.is_null() {
+        return;
+    }
+
+    unsafe {
+        let fg_hwnd = GetForegroundWindow();
+        if fg_hwnd == target_hwnd {
+            return;
+        }
+        let current_tid = GetCurrentThreadId();
+        let fg_tid = if fg_hwnd.is_null() {
+            0
+        } else {
+            GetWindowThreadProcessId(fg_hwnd, std::ptr::null_mut())
+        };
+        let attached = current_tid != 0 && fg_tid != 0 && current_tid != fg_tid
+            && AttachThreadInput(current_tid, fg_tid, 1) != 0;
+        let _ = SetForegroundWindow(target_hwnd);
+        if attached {
+            let _ = AttachThreadInput(current_tid, fg_tid, 0);
+        }
     }
 }
