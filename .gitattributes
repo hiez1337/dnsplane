@@ -1,0 +1,12 @@
+# Enforce consistent LF line endings across platforms (prevents Windows autocrlf conflicts with oxfmt/rustfmt)
+* text=auto eol=lf
+
+# Windows batch scripts require CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary assets
+*.png binary
+*.ico binary
+*.zip binary
+*.woff2 binary

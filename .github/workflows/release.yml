@@ -14,6 +14,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -26,31 +30,71 @@ jobs:
         shell: pwsh
         run: |
           $tag = $env:RELEASE_TAG
-          if ($tag -notmatch '^v\d+\.\d+\.\d+') {
+          if ($tag -notmatch '^v\d+\.\d+\.\d+([\-+][0-9A-Za-z.-]+)?$') {
             throw "Invalid release tag '$tag' (expected vX.Y.Z)."
           }
 
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
+          persist-credentials: false
+
+      - name: Verify version parity across manifests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expected = $env:RELEASE_TAG.TrimStart('v')
+
+          $cargoVersion = $null
+          $inWorkspacePkg = $false
+          foreach ($line in (Get-Content -Path "Cargo.toml" -Encoding UTF8)) {
+            if ($line -match '^\s*\[workspace\.package\]\s*$') {
+              $inWorkspacePkg = $true
+              continue
+            }
+            if ($inWorkspacePkg -and $line -match '^\s*\[') {
+              break
+            }
+            if ($inWorkspacePkg -and $line -match '^\s*version\s*=\s*"([^"]+)"') {
+              $cargoVersion = $Matches[1]
+              break
+            }
+          }
+
+          $pkgVersion = (Get-Content -Path "apps/desktop/package.json" -Raw -Encoding UTF8 | ConvertFrom-Json).version
+          $tauriVersion = (Get-Content -Path "apps/desktop/src-tauri/tauri.conf.json" -Raw -Encoding UTF8 | ConvertFrom-Json).version
+
+          Write-Output "Release tag:       v$expected"
+          Write-Output "Cargo.toml:        $cargoVersion"
+          Write-Output "package.json:      $pkgVersion"
+          Write-Output "tauri.conf.json:   $tauriVersion"
+
+          $mismatches = @()
+          if ($cargoVersion -ne $expected) { $mismatches += "Cargo.toml ($cargoVersion != $expected)" }
+          if ($pkgVersion -ne $expected) { $mismatches += "apps/desktop/package.json ($pkgVersion != $expected)" }
+          if ($tauriVersion -ne $expected) { $mismatches += "apps/desktop/src-tauri/tauri.conf.json ($tauriVersion != $expected)" }
+
+          if ($mismatches.Count -gt 0) {
+            throw "Version parity check failed: $($mismatches -join '; ')"
+          }
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v5
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
         with:
           version: 10
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: apps/desktop/pnpm-lock.yaml
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: release-win-x64
 
@@ -100,8 +144,68 @@ jobs:
           $notes = "$notes`n`n**SHA-256 (``$zip``)**: ``$hash``"
           [System.IO.File]::WriteAllText((Join-Path $PWD "release-notes.md"), "$notes`n", [System.Text.UTF8Encoding]::new($false))
 
+      - name: Smoke test packaged ZIP and SHA256SUMS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG
+          $expectedVersion = $tag.TrimStart('v')
+          $zip = "dnsplane-$tag-windows-x64.zip"
+
+          $checksumLine = (Get-Content -Path "SHA256SUMS.txt" -Encoding ASCII | Where-Object { $_.Trim() -ne '' } | Select-Object -First 1)
+          if ($checksumLine -notmatch '^([0-9a-fA-F]{64})\s+(.+)$') {
+            throw "Unexpected SHA256SUMS.txt format: '$checksumLine'"
+          }
+          $recordedHash = $Matches[1].ToLowerInvariant()
+          $recordedFile = $Matches[2].Trim()
+          if ($recordedFile -ne $zip) {
+            throw "SHA256SUMS.txt filename mismatch: expected '$zip', got '$recordedFile'"
+          }
+          $actualHash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $recordedHash) {
+            throw "SHA-256 mismatch for ${zip}: recorded=$recordedHash actual=$actualHash"
+          }
+          Write-Output "Verified SHA-256: $actualHash  $zip"
+
+          $smokeDir = Join-Path ([System.IO.Path]::GetTempPath()) ("dnsplane-smoke-" + [guid]::NewGuid().ToString('N'))
+          try {
+            Expand-Archive -Path $zip -DestinationPath $smokeDir -Force
+            $exe = Join-Path $smokeDir "dnsplane.exe"
+            if (-not (Test-Path -LiteralPath $exe)) {
+              throw "Extracted ZIP does not contain dnsplane.exe"
+            }
+
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = $exe
+            $psi.Arguments = "--version"
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.CreateNoWindow = $true
+
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $stdout = $proc.StandardOutput.ReadToEnd()
+            $stderr = $proc.StandardError.ReadToEnd()
+            if (-not $proc.WaitForExit(15000)) {
+              $proc.Kill()
+              throw "dnsplane.exe --version timed out after 15s"
+            }
+            if ($proc.ExitCode -ne 0) {
+              throw "dnsplane.exe --version exited with code $($proc.ExitCode): $stderr"
+            }
+            $versionOutput = "$stdout$stderr".Trim()
+            Write-Output "Smoke test output: $versionOutput"
+            if ($versionOutput -notmatch [regex]::Escape($expectedVersion)) {
+              throw "Expected version '$expectedVersion' in dnsplane.exe --version output, got '$versionOutput'"
+            }
+          } finally {
+            if (Test-Path -LiteralPath $smokeDir) {
+              Remove-Item -LiteralPath $smokeDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           body_path: release-notes.md
