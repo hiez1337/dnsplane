@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.1.2"
+version = "1.1.3"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/hiez1337/dnsplane"
@@ -55,6 +55,6 @@ windows-sys = { version = "0.59", features = [
 
 [profile.release]
 lto = "thin"
-codegen-units = 1
+codegen-units = 16
 strip = "symbols"
 opt-level = "s"

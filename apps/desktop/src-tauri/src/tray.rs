@@ -1,43 +1,101 @@
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use dnsplane_core::model::Language;
+use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const TRAY_ID: &str = "dnsplane-tray";
 
 fn load_tray_icon(app: &AppHandle) -> Option<tauri::image::Image<'static>> {
+    if let Ok(img) = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png")) {
+        return Some(img);
+    }
     if let Some(icon) = app.default_window_icon() {
         return Some(icon.clone().to_owned());
     }
     tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png")).ok()
 }
 
+fn build_tray_menu(app: &AppHandle, lang: Language) -> tauri::Result<Menu<tauri::Wry>> {
+    let (show_lbl, check_lbl, pause_lbl, reset_lbl, quit_lbl) = match lang {
+        Language::Ru => (
+            "Открыть DNSPlane",
+            "Проверить резолверы",
+            "Пауза Captive Portal (5 мин)",
+            "Аварийный сброс на DHCP",
+            "Выйти из DNSPlane",
+        ),
+        Language::En => (
+            "Open DNSPlane",
+            "Check Resolvers Now",
+            "Captive Portal Pause (5m)",
+            "Panic Reset to DHCP",
+            "Quit DNSPlane",
+        ),
+    };
+
+    let show = MenuItem::with_id(app, "show", show_lbl, true, None::<&str>)?;
+    let check = MenuItem::with_id(app, "check", check_lbl, true, None::<&str>)?;
+    let pause = MenuItem::with_id(app, "pause5m", pause_lbl, true, None::<&str>)?;
+    let reset = MenuItem::with_id(app, "panic-reset", reset_lbl, true, None::<&str>)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let quit = MenuItem::with_id(app, "quit", quit_lbl, true, None::<&str>)?;
+
+    Menu::with_items(app, &[&show, &check, &pause, &reset, &sep, &quit])
+}
+
+/// Global menu event handler registered once on `tauri::Builder`.
+pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
+    match event.id().as_ref() {
+        "show" => reveal_main_window(app),
+        "check" => {
+            reveal_main_window(app);
+            let _ = app.emit("tray-action", "check");
+        }
+        "pause5m" => {
+            reveal_main_window(app);
+            let _ = app.emit("tray-action", "pause5m");
+        }
+        "panic-reset" => {
+            reveal_main_window(app);
+            let _ = app.emit("tray-action", "panic-reset");
+        }
+        "quit" => {
+            crate::save_main_window_bounds(app);
+            remove_tray(app);
+            app.exit(0);
+        }
+        _ => {}
+    }
+}
+
 pub fn remove_tray(app: &AppHandle) {
     let _ = app.remove_tray_by_id(TRAY_ID);
 }
 
-pub fn sync_tray(app: &AppHandle, enabled: bool) -> tauri::Result<bool> {
+/// Must be invoked from the main GUI thread (`.setup(...)` or via `app.run_on_main_thread`).
+pub fn sync_tray(app: &AppHandle, enabled: bool, lang: Language) -> tauri::Result<bool> {
     if enabled {
-        setup_tray(app)?;
+        setup_tray(app, lang)?;
         Ok(app.tray_by_id(TRAY_ID).is_some())
     } else {
-        remove_tray(app);
+        if let Some(existing) = app.tray_by_id(TRAY_ID) {
+            let _ = existing.set_visible(false);
+        }
         Ok(false)
     }
 }
 
-pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    if app.tray_by_id(TRAY_ID).is_some() {
+pub fn setup_tray(app: &AppHandle, lang: Language) -> tauri::Result<()> {
+    let menu = build_tray_menu(app, lang)?;
+
+    if let Some(existing) = app.tray_by_id(TRAY_ID) {
+        let _ = existing.set_menu(Some(menu));
+        if let Some(icon) = load_tray_icon(app) {
+            let _ = existing.set_icon(Some(icon));
+        }
+        existing.set_visible(true)?;
         return Ok(());
     }
-
-    let show = MenuItem::with_id(app, "show", "Open DNSPlane", true, None::<&str>)?;
-    let check = MenuItem::with_id(app, "check", "Check Resolvers Now", true, None::<&str>)?;
-    let pause = MenuItem::with_id(app, "pause5m", "Captive Portal Pause (5m)", true, None::<&str>)?;
-    let reset = MenuItem::with_id(app, "panic-reset", "Panic Reset to DHCP", true, None::<&str>)?;
-    let sep = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit DNSPlane", true, None::<&str>)?;
-
-    let menu = Menu::with_items(app, &[&show, &check, &pause, &reset, &sep, &quit])?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
@@ -49,36 +107,19 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     }
 
     builder
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "show" => reveal_main_window(app),
-            "check" => {
-                reveal_main_window(app);
-                let _ = app.emit("tray-action", "check");
-            }
-            "pause5m" => {
-                reveal_main_window(app);
-                let _ = app.emit("tray-action", "pause5m");
-            }
-            "panic-reset" => {
-                reveal_main_window(app);
-                let _ = app.emit("tray-action", "panic-reset");
-            }
-            "quit" => {
-                crate::save_main_window_bounds(app);
-                remove_tray(app);
-                app.exit(0);
-            }
-            _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
+        .on_tray_icon_event(|tray, event| match event {
+            TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
-            } = event
-            {
+            }
+            | TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
+                ..
+            } => {
                 reveal_main_window(tray.app_handle());
             }
+            _ => {}
         })
         .build(app)?;
 

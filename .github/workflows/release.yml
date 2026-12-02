@@ -11,6 +11,9 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@v4
 
@@ -31,6 +34,8 @@ jobs:
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-win-x64
 
       - name: Build desktop frontend
         working-directory: apps/desktop
@@ -39,9 +44,9 @@ jobs:
           pnpm build
 
       - name: Build optimized release binary
-        run: cargo build --release -p dnsplane --features custom-protocol
+        run: cargo build --release --locked -p dnsplane --features custom-protocol
 
-      - name: Package portable ZIP and SHA256SUMS
+      - name: Package portable ZIP, SHA256SUMS, and release notes
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
@@ -54,10 +59,35 @@ jobs:
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $zip" | Set-Content -Encoding ASCII "SHA256SUMS.txt"
 
+          $notes = ""
+          if (Test-Path "CHANGELOG.md") {
+            $lines = Get-Content -Path "CHANGELOG.md" -Encoding UTF8
+            $escapedTag = [regex]::Escape($tag)
+            $inSection = $false
+            $collected = [System.Collections.Generic.List[string]]::new()
+            foreach ($line in $lines) {
+              if (-not $inSection) {
+                if ($line -match "^##\s+\[$escapedTag\]") {
+                  $inSection = $true
+                }
+              } else {
+                if ($line -match '^##\s+\[') { break }
+                $collected.Add($line)
+              }
+            }
+            $notes = ($collected -join "`n").Trim()
+          }
+          if ([string]::IsNullOrWhiteSpace($notes)) {
+            $notes = "DNSPlane $tag portable Windows x64 release."
+          }
+          $notes = "$notes`n`n**SHA-256 (``$zip``)**: ``$hash``"
+          [System.IO.File]::WriteAllText((Join-Path $PWD "release-notes.md"), "$notes`n", [System.Text.UTF8Encoding]::new($false))
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          body_path: release-notes.md
+          generate_release_notes: false
           files: |
             dnsplane-*-windows-x64.zip
             SHA256SUMS.txt

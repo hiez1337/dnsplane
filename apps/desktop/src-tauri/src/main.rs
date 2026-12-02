@@ -12,6 +12,7 @@ use dnsplane_core::model::WindowBounds;
 use dnsplane_core::store::ConfigStore;
 use tokio::sync::Mutex;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WindowEvent};
 
 fn attach_parent_console_if_needed() {
@@ -181,16 +182,19 @@ fn main() {
     let initial_settings = store.load_settings();
     let initial_bounds = initial_settings.window_bounds.clone();
     let initial_close_to_tray = initial_settings.close_to_tray;
+    let initial_language = initial_settings.language;
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             tray::reveal_main_window(app);
         }))
+        .on_menu_event(tray::handle_menu_event)
         .manage(AppState {
             store,
             captive_pause: Arc::new(Mutex::new(None)),
             save_rules_lock: Mutex::new(()),
             staged_update: Arc::new(Mutex::new(None)),
+            tray_visible: Arc::new(AtomicBool::new(false)),
         })
         .setup(move |app| {
             if let Some(win) = app.get_webview_window("main")
@@ -198,10 +202,17 @@ fn main() {
             {
                 restore_main_window_bounds(&win, bounds);
             }
-            if initial_close_to_tray
-                && let Err(err) = tray::sync_tray(app.handle(), true)
-            {
-                tracing::warn!("failed to create system tray icon: {err}");
+            if initial_close_to_tray {
+                match tray::sync_tray(app.handle(), true, initial_language) {
+                    Ok(visible) => {
+                        app.state::<AppState>()
+                            .tray_visible
+                            .store(visible, Ordering::SeqCst);
+                    }
+                    Err(err) => {
+                        tracing::warn!("failed to create system tray icon: {err}");
+                    }
+                }
             }
 
             // Start zero-CPU push Windows network interface watcher
@@ -223,7 +234,8 @@ fn main() {
                 save_main_window_bounds(app);
                 let state = app.state::<AppState>();
                 let settings = state.store.load_settings();
-                let tray_present = app.tray_by_id(tray::TRAY_ID).is_some();
+                let tray_present = state.tray_visible.load(Ordering::SeqCst)
+                    && app.tray_by_id(tray::TRAY_ID).is_some();
                 if should_hide_to_tray(settings.close_to_tray, tray_present) {
                     api.prevent_close();
                     let _ = window.hide();

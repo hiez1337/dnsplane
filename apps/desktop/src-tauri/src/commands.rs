@@ -26,6 +26,7 @@ use dnsplane_win::{
 use tokio::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{Emitter, State};
 
@@ -34,6 +35,7 @@ pub struct AppState {
     pub captive_pause: Arc<Mutex<Option<CaptivePause>>>,
     pub save_rules_lock: Mutex<()>,
     pub staged_update: Arc<Mutex<Option<StagedUpdateInfo>>>,
+    pub tray_visible: Arc<AtomicBool>,
 }
 
 pub struct CaptivePause {
@@ -135,14 +137,29 @@ pub async fn sync_catalog(state: State<'_, AppState>) -> Result<ResolverCatalog,
 }
 
 #[tauri::command]
-pub fn save_settings(
+pub async fn save_settings(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     mut settings: AppSettings,
 ) -> Result<AppSettings, String> {
     settings.settings_version = settings.settings_version.max(2);
     state.store.save_settings(&settings).map_err(|e| e.to_string())?;
-    let _ = crate::tray::sync_tray(&app, settings.close_to_tray);
+
+    let app_for_main = app.clone();
+    let enabled = settings.close_to_tray;
+    let lang = settings.language;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    if app
+        .run_on_main_thread(move || {
+            let visible = crate::tray::sync_tray(&app_for_main, enabled, lang).unwrap_or(false);
+            let _ = tx.send(visible);
+        })
+        .is_ok()
+        && let Ok(visible) = rx.await
+    {
+        state.tray_visible.store(visible, Ordering::SeqCst);
+    }
+
     Ok(settings)
 }
 
