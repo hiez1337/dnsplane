@@ -33,3 +33,4 @@ tauri-plugin-single-instance = "2"
 tokio.workspace = true
 tracing.workspace = true
 windows-sys.workspace = true
+winreg.workspace = true

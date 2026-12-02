@@ -197,6 +197,7 @@ fn main() {
             tray_visible: Arc::new(AtomicBool::new(false)),
         })
         .setup(move |app| {
+            tray::cleanup_stale_dnsplane_tray_entries();
             if let Some(win) = app.get_webview_window("main")
                 && let Some(ref bounds) = initial_bounds
             {

@@ -1,9 +1,69 @@
 use dnsplane_core::model::Language;
+use std::path::Path;
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const TRAY_ID: &str = "dnsplane-tray";
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn normalize_win_path_for_cmp(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let stripped = trimmed
+        .strip_prefix(r"\\?\")
+        .or_else(|| trimmed.strip_prefix("//?/"))
+        .unwrap_or(trimmed);
+    stripped.replace('/', "\\").to_ascii_lowercase()
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn is_stale_dnsplane_notify_entry(exe_path: &str, tooltip: &str, current_exe: &Path) -> bool {
+    if !tooltip.trim().starts_with("DNSPlane") {
+        return false;
+    }
+    let normalized_exe = normalize_win_path_for_cmp(exe_path);
+    let file_name = normalized_exe.rsplit('\\').next().unwrap_or("");
+    if file_name != "dnsplane.exe" {
+        return false;
+    }
+    normalized_exe != normalize_win_path_for_cmp(&current_exe.to_string_lossy())
+}
+
+/// Removes stale duplicate `DNSPlane` entries from Windows `NotifyIconSettings` left behind
+/// when portable ZIP archives were previously launched from different folders.
+pub fn cleanup_stale_dnsplane_tray_entries() {
+    #[cfg(windows)]
+    {
+        use winreg::RegKey;
+        use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
+
+        let Ok(current_exe) = std::env::current_exe() else {
+            return;
+        };
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let Ok(root) = hkcu.open_subkey_with_flags(r"Control Panel\NotifyIconSettings", KEY_READ | KEY_WRITE)
+        else {
+            return;
+        };
+
+        let stale_keys: Vec<String> = root
+            .enum_keys()
+            .flatten()
+            .filter(|sub_name| {
+                let Ok(sub) = root.open_subkey_with_flags(sub_name, KEY_READ) else {
+                    return false;
+                };
+                let exe: String = sub.get_value("ExecutablePath").unwrap_or_default();
+                let tip: String = sub.get_value("InitialTooltip").unwrap_or_default();
+                is_stale_dnsplane_notify_entry(&exe, &tip, &current_exe)
+            })
+            .collect();
+
+        for key_name in stale_keys {
+            let _ = root.delete_subkey_all(&key_name);
+        }
+    }
+}
 
 fn load_tray_icon(app: &AppHandle) -> Option<tauri::image::Image<'static>> {
     if let Ok(img) = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png")) {
@@ -86,6 +146,7 @@ pub fn sync_tray(app: &AppHandle, enabled: bool, lang: Language) -> tauri::Resul
 }
 
 pub fn setup_tray(app: &AppHandle, lang: Language) -> tauri::Result<()> {
+    cleanup_stale_dnsplane_tray_entries();
     let menu = build_tray_menu(app, lang)?;
 
     if let Some(existing) = app.tray_by_id(TRAY_ID) {
@@ -169,5 +230,52 @@ fn force_windows_foreground(win: &tauri::WebviewWindow) {
         if attached {
             let _ = AttachThreadInput(current_tid, fg_tid, 0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identifies_only_stale_dnsplane_notify_entries() {
+        let current = Path::new(r"F:\Downloads\dnsplane-v1.1.3-windows-x64\dnsplane.exe");
+        let tip = "DNSPlane — Encrypted DNS & Split-DNS";
+
+        // Active binary (exact, case-insensitive, or verbatim prefix) must NOT be deleted
+        assert!(!is_stale_dnsplane_notify_entry(
+            r"F:\Downloads\dnsplane-v1.1.3-windows-x64\dnsplane.exe",
+            tip,
+            current
+        ));
+        assert!(!is_stale_dnsplane_notify_entry(
+            r"\\?\f:\downloads\dnsplane-v1.1.3-windows-x64\dnsplane.exe",
+            tip,
+            current
+        ));
+
+        // Older unpacked DNSPlane folders -> stale duplicates
+        assert!(is_stale_dnsplane_notify_entry(
+            r"F:\Downloads\dnsplane-v1.0.1-windows-x64\dnsplane.exe",
+            tip,
+            current
+        ));
+        assert!(is_stale_dnsplane_notify_entry(
+            r"C:\Users\Demo\Downloads\dnsplane-v1.1.0-windows-x64\dnsplane.exe",
+            "DNSPlane",
+            current
+        ));
+
+        // Unrelated apps or mismatched tooltips -> untouched
+        assert!(!is_stale_dnsplane_notify_entry(
+            r"C:\Tools\tinyboost\tinyboost.exe",
+            tip,
+            current
+        ));
+        assert!(!is_stale_dnsplane_notify_entry(
+            r"F:\Downloads\other\dnsplane.exe",
+            "Other Utility",
+            current
+        ));
     }
 }
