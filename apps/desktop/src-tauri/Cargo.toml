@@ -3,6 +3,8 @@ name = "dnsplane"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+authors.workspace = true
 
 [[bin]]
 name = "dnsplane"
@@ -30,5 +32,4 @@ tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"
 tokio.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
 windows-sys.workspace = true

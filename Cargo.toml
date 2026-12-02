@@ -17,7 +17,6 @@ authors = ["DNSPlane Contributors"]
 
 [workspace.dependencies]
 anyhow = "1"
-base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 parking_lot = "0.12"
@@ -30,7 +29,6 @@ thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tokio-native-tls = "0.3"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 winreg = "0.55"
