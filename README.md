@@ -12,15 +12,15 @@
 
   [![Скачать](https://img.shields.io/badge/Скачать-Windows_x64_ZIP-1b4ed8?logo=windows11&logoColor=white)](https://github.com/hiez1337/dnsplane/releases/latest)
   [![Релиз](https://img.shields.io/github/v/release/hiez1337/dnsplane?label=Release&color=346bf1)](https://github.com/hiez1337/dnsplane/releases/latest)
-  [![Tauri](https://img.shields.io/badge/Tauri-2.5-24C8DB?logo=tauri&logoColor=white)](https://v2.tauri.app/)
-  [![React](https://img.shields.io/badge/React-19.1-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+  [![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)](https://v2.tauri.app/)
+  [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
   [![Rust](https://img.shields.io/badge/Rust-Edition_2024-DEA584?logo=rust&logoColor=black)](https://www.rust-lang.org/)
   [![Windows CI](https://github.com/hiez1337/dnsplane/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hiez1337/dnsplane/actions/workflows/ci.yml)
   [![Лицензия](https://img.shields.io/badge/License-MIT-555.svg)](LICENSE)
 
   <br />
 
-  **Русский** · [English](README.en.md) · [Каталог резолверов](catalog/resolvers.v1.json) · [Последний релиз](https://github.com/hiez1337/dnsplane/releases/latest)
+  **Русский** · [English](README.en.md) · [История изменений](CHANGELOG.md) · [Каталог резолверов](catalog/resolvers.v1.json) · [Последний релиз](https://github.com/hiez1337/dnsplane/releases/latest)
 </div>
 
 ---
@@ -29,11 +29,13 @@
 
 DNSPlane — лёгкое десктопное приложение и CLI-утилита для настройки шифрованного DNS over HTTPS (DoH) в Windows без лишних фоновых процессов.
 
-- Системный DoH в Windows 11 записывает `DohFlags` и зашифрованные шаблоны напрямую в параметры адаптеров Windows. После применения программу можно закрыть.
-- Локальный Split-DNS прокси работает как опциональная служба Windows (`127.0.0.53:53` / `127.0.0.1` / `::1`). Он нужен для маршрутизации по доменам, подавления `AAAA`, вырезания `HTTPS`/`SVCB` (QUIC) и поддержки Windows 10.
-- Встроенный офлайн-каталог содержит 35 проверенных резолверов с уровнями доверия и параллельным замером задержек. Можно добавить и свои персональные адреса NextDNS, AdGuard Private и Control D.
-- Сквозная диагностика проверяет полный путь DoH → IP → строгий TLS SNI → HTTP, делает read-only аудит Secure DNS в браузерах (Chrome, Edge, Яндекс Браузер, Brave, Vivaldi, Opera / GX, Chromium, Firefox, Zen) и проверяет Captive Portal.
-- До любых изменений доступен режим «Предпросмотр» (Dry-Run). Программа автоматически сохраняет бэкапы DNS и правил Windows NRPT, поддерживает паузу на 5 минут для Wi-Fi и кнопку «Сброс DHCP», которая сохраняет маршруты активного VPN.
+- **Системный DoH (Windows 11)** записывает `DohFlags` и зашифрованные шаблоны напрямую в параметры адаптеров Windows. По умолчанию закрытие окна полностью завершает `DNSPlane` и все процессы `WebView2` — системный DoH продолжает работать без запущенного приложения.
+- **Опциональный трей и одиночный экземпляр**: при желании можно включить сворачивание в трей в *Настройках* (контрастная иконка трея и автоочистка устаревших дублей в `HKCU\Control Panel\NotifyIconSettings`). Повторный запуск `.exe` поднимает открытое или свёрнутое окно, а размер и позиция окна сохраняются между запусками.
+- **Локальный Split-DNS прокси** работает как опциональная служба Windows (`127.0.0.53:53` / `127.0.0.1` / `::1`) — для маршрутизации по доменам, подавления `AAAA`, вырезания `HTTPS`/`SVCB` (QUIC) и поддержки Windows 10.
+- **35 офлайн-резолверов и свои DoH-профили**: встроенный каталог с уровнями доверия и параллельным замером задержек, а также добавление персональных адресов NextDNS, AdGuard Private и Control D.
+- **Сквозная диагностика и Secure DNS браузеров**: проверяет путь `DoH → IP → строгий TLS SNI → HTTP` и Captive Portal, проводит аудит браузеров и управляет политиками Secure DNS в `HKLM\Software\Policies` (через тихий UAC — «Задать DoH», «Как в Windows», «Сбросить политику» для Chrome, Edge, Яндекс Браузера, Brave, Vivaldi, Chromium, Firefox; для Opera / GX и Zen — аудит настроек).
+- **Обновление внутри приложения**: проверка релизов на GitHub, структурированный просмотр изменений, загрузка с прогресс-баром, проверка `SHA-256` по `SHA256SUMS.txt` и автоматическая подмена `dnsplane.exe` с перезапуском.
+- **Безопасность изменений**: перед любым применением доступен «Предпросмотр» (Dry-Run); автоматически создаются снимки DNS и правил NRPT, есть пауза на 5 минут для Wi-Fi и «Сброс DHCP», не затрагивающий активный VPN.
 
 <details>
 <summary>Дополнительные скриншоты: светлая тема каталога, Split-DNS и E2E-диагностика</summary>
@@ -62,7 +64,7 @@ DNSPlane — лёгкое десктопное приложение и CLI-ут�
 | **Фильтрация и откат** | Нативные DoH-шаблоны Windows | Failover `1.5 с`, фильтры `AAAA` и `HTTPS`/`SVCB` |
 | **VPN и IPv6** | Автовыбор активного VPN-адаптера (или физического без VPN); Сброс DHCP не трогает VPN; аудит IPv6 | На адаптерах с IPv6 нужен локальный доступ к `::1` по UDP/TCP |
 
-> В любом окне работает `Ctrl+K` — через это меню можно быстро перейти к нужному разделу, переключить резолвер, запустить проверку или сбросить настройки в DHCP.
+> Горячие клавиши: `Ctrl+K` открывает палитру команд для быстрого перехода и переключения DNS, `Ctrl+Alt+A` мгновенно переключает тёмную и светлую тему.
 
 ---
 
@@ -73,13 +75,13 @@ dnsplane/
 ├── catalog/
 │   └── resolvers.v1.json       # 35 проверенных DoH/DoT профилей с уровнями доверия
 ├── crates/
-│   ├── dnsplane-core/          # Схема каталога, настройки, правила Split-DNS и валидация
-│   ├── dnsplane-probe/         # Параллельный бенчмарк DoH и E2E-проверка DNS -> TLS -> HTTP
+│   ├── dnsplane-core/          # Каталог, настройки, Split-DNS правила и автообновление (SHA-256)
+│   ├── dnsplane-probe/         # Бенчмарк DoH, E2E-проба DNS -> TLS -> HTTP и аудит/политики браузеров
 │   ├── dnsplane-proxy/         # Локальный шифрованный Split-DNS прокси и журнал в RAM
-│   └── dnsplane-win/           # Адаптеры Windows, реестр Native DoH, NRPT, NCSI и служба
+│   └── dnsplane-win/           # Адаптеры Windows, реестр Native DoH, NRPT, NCSI, UAC и служба
 └── apps/desktop/
-    ├── src/                    # React 19 + TypeScript + Tailwind CSS v4 + иконки Lucide
-    └── src-tauri/              # Хост Tauri 2, иконка в трее и CLI на базе Clap
+    ├── src/                    # React 19 + TypeScript + Tailwind CSS v4 + встроенный Inter
+    └── src-tauri/              # Хост Tauri 2, single-instance, трей, самообновление и CLI (Clap)
 ```
 
 ---
@@ -107,9 +109,12 @@ dnsplane/
 
 ## Быстрый старт и сборка
 
-### Портативная версия
-1. Скачайте ZIP-архив `windows-x64` и файл контрольных сумм `SHA256SUMS.txt` из [последнего релиза](https://github.com/hiez1337/dnsplane/releases/latest).
-2. Распакуйте архив и запустите `dnsplane.exe`.
+### Портативная версия или Scoop
+1. Скачайте ZIP-архив `windows-x64` из [последнего релиза](https://github.com/hiez1337/dnsplane/releases/latest) или установите через **Scoop**:
+   ```powershell
+   scoop install https://raw.githubusercontent.com/hiez1337/dnsplane/main/packaging/scoop/dnsplane.json
+   ```
+2. Распакуйте `dnsplane.exe` в постоянную папку и запустите — дальнейшие обновления можно устанавливать прямо из раздела *Настройки → О программе* без потери закреплений панели задач.
 3. В разделе «Резолверы» нажмите «Предпросмотр» (иконка глаза), проверьте целевые адаптеры и нажмите «Применить».
 
 ### Сборка из исходников
@@ -124,7 +129,7 @@ pnpm build
 
 cd ../..
 cargo test --workspace --locked
-cargo build --release --locked -p dnsplane
+cargo build --release --locked -p dnsplane --features custom-protocol
 ```
 
 ---
