@@ -356,8 +356,8 @@ describe("DNSPlane Desktop Frontend", () => {
 
   it("toggles Settings switches, checks for GitHub updates, and handles ToastHost queue", async () => {
     const updateSpy = vi.spyOn(api, "checkAppUpdate").mockResolvedValueOnce({
-      currentVersion: "1.1.3",
-      latestVersion: "1.1.3",
+      currentVersion: "1.1.4",
+      latestVersion: "1.1.4",
       hasUpdate: false,
       releaseUrl: "https://github.com/hiez1337/dnsplane/releases/latest",
       publishedAt: null,
@@ -387,7 +387,7 @@ describe("DNSPlane Desktop Frontend", () => {
 
     // Check for updates -> shows structured ReleaseNotes, GitHub link, and in-app update actions
     updateSpy.mockResolvedValueOnce({
-      currentVersion: "1.1.3",
+      currentVersion: "1.1.4",
       latestVersion: "1.2.0",
       hasUpdate: true,
       releaseUrl: "https://github.com/hiez1337/dnsplane/releases/tag/v1.2.0",

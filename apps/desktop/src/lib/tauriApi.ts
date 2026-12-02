@@ -778,8 +778,8 @@ export const api = {
   checkAppUpdate: async (): Promise<ReleaseUpdateInfo> => {
     if (isTauriRuntime()) return invoke("check_app_update");
     return {
-      currentVersion: "1.1.3",
-      latestVersion: "1.1.3",
+      currentVersion: "1.1.4",
+      latestVersion: "1.1.4",
       hasUpdate: false,
       releaseUrl: "https://github.com/hiez1337/dnsplane/releases/latest",
       publishedAt: null,
@@ -795,11 +795,11 @@ export const api = {
   downloadAppUpdate: async (): Promise<StagedUpdateInfo> => {
     if (isTauriRuntime()) return invoke("download_app_update");
     return {
-      version: "1.1.3",
+      version: "1.1.4",
       sha256: "0000000000000000000000000000000000000000000000000000000000000000",
-      stagedDir: "updates/v1.1.3/staged",
-      stagedExePath: "updates/v1.1.3/staged/dnsplane.exe",
-      zipPath: "updates/v1.1.3/dnsplane-v1.1.3-windows-x64.zip",
+      stagedDir: "updates/v1.1.4/staged",
+      stagedExePath: "updates/v1.1.4/staged/dnsplane.exe",
+      zipPath: "updates/v1.1.4/dnsplane-v1.1.4-windows-x64.zip",
     };
   },
 
