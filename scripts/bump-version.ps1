@@ -120,4 +120,4 @@ Write-Host "Next steps before tagging v${normalized}:" -ForegroundColor Yellow
 Write-Host "  1. Sync Cargo.lock if needed: cargo update --workspace"
 Write-Host "  2. Add a '## [v$normalized] - YYYY-MM-DD' section to CHANGELOG.md"
 Write-Host "  3. Run local checks: .\scripts\check.ps1"
-Write-Host "  4. After publishing v$normalized, update packaging/scoop/dnsplane.json (version, url, and SHA-256 from SHA256SUMS.txt)"
+Write-Host "  4. Trigger Release workflow (packaging/scoop/dnsplane.json is synced automatically after publish)"

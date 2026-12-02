@@ -214,3 +214,74 @@ jobs:
           files: |
             dnsplane-*-windows-x64.zip
             SHA256SUMS.txt
+
+      - name: Sync Scoop manifest on main
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_FULL: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG
+          $version = $tag.TrimStart('v')
+          $zip = "dnsplane-$tag-windows-x64.zip"
+
+          $checksumLine = (Get-Content -Path "SHA256SUMS.txt" -Encoding ASCII | Where-Object { $_.Trim() -ne '' } | Select-Object -First 1)
+          if ($checksumLine -notmatch '^([0-9a-fA-F]{64})\s+') {
+            throw "Failed to parse SHA-256 from SHA256SUMS.txt: '$checksumLine'"
+          }
+          $hash = $Matches[1].ToLowerInvariant()
+          $url = "https://github.com/$($env:REPO_FULL)/releases/download/$tag/$zip"
+
+          $basicAuth = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("x-access-token:$($env:GITHUB_TOKEN)"))
+          $authHeader = "http.https://github.com/.extraHeader=AUTHORIZATION: basic $basicAuth"
+          $remoteUrl = "https://github.com/$($env:REPO_FULL).git"
+          $scoopDir = Join-Path ([System.IO.Path]::GetTempPath()) ("dnsplane-scoop-" + [guid]::NewGuid().ToString('N'))
+
+          try {
+            & git -c $authHeader clone --depth 1 --branch main --no-tags $remoteUrl $scoopDir
+            if ($LASTEXITCODE -ne 0) { throw "git clone main failed" }
+
+            $manifestPath = Join-Path $scoopDir "packaging/scoop/dnsplane.json"
+            if (-not (Test-Path -LiteralPath $manifestPath)) {
+              throw "Scoop manifest not found at $manifestPath"
+            }
+
+            $env:SCOOP_MANIFEST_PATH = $manifestPath
+            $env:SCOOP_VERSION = $version
+            $env:SCOOP_URL = $url
+            $env:SCOOP_HASH = $hash
+            & node -e "const fs = require('fs'); const p = process.env.SCOOP_MANIFEST_PATH; const m = JSON.parse(fs.readFileSync(p, 'utf8')); m.version = process.env.SCOOP_VERSION; m.architecture['64bit'].url = process.env.SCOOP_URL; m.architecture['64bit'].hash = process.env.SCOOP_HASH; fs.writeFileSync(p, JSON.stringify(m, null, 2) + '\n', 'utf8');"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to update Scoop manifest JSON" }
+
+            Push-Location $scoopDir
+            try {
+              & git diff --quiet -- packaging/scoop/dnsplane.json
+              if ($LASTEXITCODE -eq 0) {
+                Write-Output "Scoop manifest already up to date for $tag."
+                return
+              }
+
+              & git config user.name "github-actions[bot]"
+              & git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              & git add packaging/scoop/dnsplane.json
+              if ($LASTEXITCODE -ne 0) { throw "git add failed" }
+              & git commit -m "chore(scoop): update manifest for $tag [skip ci]"
+              if ($LASTEXITCODE -ne 0) { throw "git commit failed" }
+
+              & git -c $authHeader push origin HEAD:main
+              if ($LASTEXITCODE -ne 0) {
+                & git -c $authHeader pull --rebase origin main
+                if ($LASTEXITCODE -ne 0) { throw "git pull --rebase failed" }
+                & git -c $authHeader push origin HEAD:main
+                if ($LASTEXITCODE -ne 0) { throw "git push failed after rebase" }
+              }
+              Write-Output "Synced packaging/scoop/dnsplane.json to $tag ($hash)."
+            } finally {
+              Pop-Location
+            }
+          } finally {
+            if (Test-Path -LiteralPath $scoopDir) {
+              Remove-Item -LiteralPath $scoopDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }

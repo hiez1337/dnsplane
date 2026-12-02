@@ -36,7 +36,7 @@ When implementing or changing a user-facing feature, verify every applicable lay
 2. **Tauri IPC** — command in `apps/desktop/src-tauri/src/commands.rs`, registered in `apps/desktop/src-tauri/src/main.rs`, and typed wrapper in `apps/desktop/src/lib/tauriApi.ts`.
 3. **CLI** — matching subcommand/flag (`--json`, `--dry-run` where applicable) in `apps/desktop/src-tauri/src/cli.rs`.
 4. **i18n** — update both Russian (`ru`) and English (`en`) keys in `apps/desktop/src/i18n/messages.ts` (parity is enforced by tests).
-5. **Release surface** — run `.\scripts\bump-version.ps1 -Version X.Y.Z` so `Cargo.toml`, `apps/desktop/package.json`, and `apps/desktop/src-tauri/tauri.conf.json` match the `vX.Y.Z` tag, update `CHANGELOG.md`, and sync `packaging/scoop/dnsplane.json` after release.
+5. **Release surface** — run `.\scripts\bump-version.ps1 -Version X.Y.Z` so `Cargo.toml`, `apps/desktop/package.json`, and `apps/desktop/src-tauri/tauri.conf.json` match the `vX.Y.Z` tag and update `CHANGELOG.md` (`packaging/scoop/dnsplane.json` is synced automatically by `.github/workflows/release.yml` after publish).
 
 ## Verification Commands
 
