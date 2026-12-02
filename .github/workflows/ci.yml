@@ -182,6 +182,15 @@ jobs:
         run: |
           set -euo pipefail
           echo "changes=$CHANGES_RESULT frontend=$FRONTEND_RESULT (need=$NEED_FRONTEND) rust=$RUST_RESULT (need=$NEED_RUST)"
-          [ "$CHANGES_RESULT" = "success" ]
-          [ "$FRONTEND_RESULT" = "success" ] || { [ "$FRONTEND_RESULT" = "skipped" ] && [ "$NEED_FRONTEND" = "false" ]; }
-          [ "$RUST_RESULT" = "success" ] || { [ "$RUST_RESULT" = "skipped" ] && [ "$NEED_RUST" = "false" ]; }
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "::error::Changes detection job failed ($CHANGES_RESULT)"
+            exit 1
+          fi
+          if [ "$FRONTEND_RESULT" != "success" ] && ! { [ "$FRONTEND_RESULT" = "skipped" ] && [ "$NEED_FRONTEND" = "false" ]; }; then
+            echo "::error::Frontend gate failed ($FRONTEND_RESULT, need=$NEED_FRONTEND)"
+            exit 1
+          fi
+          if [ "$RUST_RESULT" != "success" ] && ! { [ "$RUST_RESULT" = "skipped" ] && [ "$NEED_RUST" = "false" ]; }; then
+            echo "::error::Rust gate failed ($RUST_RESULT, need=$NEED_RUST)"
+            exit 1
+          fi

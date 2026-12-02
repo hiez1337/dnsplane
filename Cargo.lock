@@ -893,7 +893,7 @@ dependencies = [
 
 [[package]]
 name = "dnsplane"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -915,7 +915,7 @@ dependencies = [
 
 [[package]]
 name = "dnsplane-core"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -933,7 +933,7 @@ dependencies = [
 
 [[package]]
 name = "dnsplane-probe"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -949,7 +949,7 @@ dependencies = [
 
 [[package]]
 name = "dnsplane-proxy"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -963,7 +963,7 @@ dependencies = [
 
 [[package]]
 name = "dnsplane-win"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "anyhow",
  "chrono",
