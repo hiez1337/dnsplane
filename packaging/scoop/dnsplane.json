@@ -1,12 +1,12 @@
 {
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Native Windows DNS, IPv4+IPv6 DoH, and optional Split-DNS manager built in Rust & Tauri v2",
   "homepage": "https://github.com/hiez1337/dnsplane",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/hiez1337/dnsplane/releases/download/v1.1.0/dnsplane-v1.1.0-windows-x64.zip",
-      "hash": "b646f84805122ccb04a1d1d0119bae0669184ffff0d888ac1e308da636e07992"
+      "url": "https://github.com/hiez1337/dnsplane/releases/download/v1.1.1/dnsplane-v1.1.1-windows-x64.zip",
+      "hash": "694f95ff545d54c272e72fac4070674a2ec283da8ae0aebb811ba7c8c098560d"
     }
   },
   "bin": "dnsplane.exe",
